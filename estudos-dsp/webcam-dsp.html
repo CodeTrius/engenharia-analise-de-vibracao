@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Webcam DSP — Laboratório de Visão Computacional</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg:       #080c17;
+      --surface:  #0d1325;
+      --panel:    #0a1020;
+      --border:   #1e2d4a;
+      --border2:  #2c3f60;
+      --text:     #dce8ff;
+      --muted:    #8a9ab8;
+      --accent:   #3be8b0;
+      --accent2:  #2dd4f0;
+      --label-h:  36px;
+      font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+      background: var(--bg);
+      color: var(--text);
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 20px;
+      gap: 16px;
+      background:
+        radial-gradient(ellipse at 10% 0%, #0a2240 0, transparent 45%),
+        radial-gradient(ellipse at 90% 100%, #051f18 0, transparent 40%),
+        var(--bg);
+    }
+
+    /* ── HEADER ─────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .logo {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    h1 {
+      font-size: clamp(1.1rem, 2.5vw, 1.5rem);
+      letter-spacing: -0.03em;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    h1 span {
+      color: var(--accent);
+    }
+
+    .tagline {
+      font-size: 0.72rem;
+      color: var(--muted);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .badge {
+      padding: 5px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border2);
+      font-size: 0.75rem;
+      color: var(--muted);
+      background: var(--surface);
+      white-space: nowrap;
+      transition: all .2s;
+    }
+    .badge.active {
+      border-color: #1d6e5c;
+      color: var(--accent);
+      background: #081f19;
+    }
+
+    /* ── GRID DOS 4 PAINÉIS ──────────────────────────── */
+    .panels {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      flex: 1;
+    }
+
+    @media (max-width: 960px) {
+      .panels { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 520px) {
+      .panels { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--panel);
+    }
+
+    .panel-label {
+      height: var(--label-h);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+      gap: 8px;
+    }
+
+    .panel-label .name {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .panel-label .step {
+      font-size: 0.62rem;
+      color: var(--border2);
+      letter-spacing: 0.04em;
+    }
+
+    .panel-label .fps {
+      font-size: 0.65rem;
+      color: var(--accent);
+      opacity: 0;
+      transition: opacity .3s;
+      margin-left: auto;
+    }
+    .panel-label .fps.visible { opacity: 1; }
+
+    .panel-canvas-wrap {
+      position: relative;
+      flex: 1;
+      aspect-ratio: 16/9;
+      background: #03050a;
+    }
+
+    .panel-canvas-wrap canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    .overlay-label {
+      position: absolute;
+      bottom: 8px;
+      left: 8px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 0.6rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      pointer-events: none;
+    }
+    .panel:nth-child(1) .overlay-label { background: #1a2f4a; color: var(--accent2); }
+    .panel:nth-child(2) .overlay-label { background: #1a2f1a; color: #6ee86e; }
+    .panel:nth-child(3) .overlay-label { background: #2f1a2f; color: #e86ef0; }
+    .panel:nth-child(4) .overlay-label { background: #2f2210; color: #f0c26e; }
+
+    .panel-stat {
+      height: 28px;
+      display: flex;
+      align-items: center;
+      padding: 0 10px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 0.62rem;
+      color: var(--muted);
+      gap: 6px;
+      flex-shrink: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .dot {
+      width: 5px; height: 5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot-blue  { background: var(--accent2); }
+    .dot-green { background: #6ee86e; }
+    .dot-pink  { background: #e86ef0; }
+    .dot-amber { background: #f0c26e; }
+
+    /* ── CONTROLES ───────────────────────────────────── */
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    button, select, input {
+      font: inherit;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border2);
+      border-radius: 10px;
+      padding: 8px 16px;
+      min-height: 40px;
+      cursor: pointer;
+      transition: border-color .15s, background .15s;
+    }
+    button:hover:not(:disabled), select:hover {
+      border-color: #4a6a9a;
+      background: #111d35;
+    }
+    button:disabled { opacity: .38; cursor: not-allowed; }
+
+    .btn-primary {
+      border-color: #1d6e5c;
+      background: #0d3d32;
+      font-weight: 700;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: #104a3c;
+    }
+
+    .ctrl-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-left: auto;
+    }
+
+    label.inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+
+    input[type="range"] {
+      width: 90px;
+      padding: 0;
+      min-height: 0;
+      accent-color: var(--accent);
+      border: none;
+      background: transparent;
+    }
+
+    select { padding: 8px 10px; min-height: 40px; font-size: 0.8rem; }
+
+    .error {
+      font-size: 0.78rem;
+      color: #ff9d9d;
+      min-height: 1.2em;
+      padding: 0 2px;
+    }
+
+    /* ── ESCONDER O VÍDEO ────────────────────────────── */
+    video { display: none; }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="logo">
+      <h1>Webcam <span>DSP</span></h1>
+      <span class="tagline">Visão Computacional · 4 Painéis</span>
+    </div>
+    <div id="status" class="badge">Câmera desligada</div>
+  </header>
+
+  <div class="panels">
+
+    <!-- Painel 1: Original -->
+    <div class="panel" id="p1">
+      <div class="panel-label">
+        <span class="name">Original</span>
+        <span class="step">Estágio 1</span>
+        <span class="fps" id="fps1"></span>
+      </div>
+      <div class="panel-canvas-wrap">
+        <canvas id="c1"></canvas>
+        <span class="overlay-label">RGB</span>
+      </div>
+      <div class="panel-stat" id="s1">
+        <span class="dot dot-blue"></span>
+        Aguardando câmera…
+      </div>
+    </div>
+
+    <!-- Painel 2: Blur + Grayscale -->
+    <div class="panel" id="p2">
+      <div class="panel-label">
+        <span class="name">Blur / Grayscale</span>
+        <span class="step">Estágio 2</span>
+        <span class="fps" id="fps2"></span>
+      </div>
+      <div class="panel-canvas-wrap">
+        <canvas id="c2"></canvas>
+        <span class="overlay-label">Gaussian σ=<span id="sigmaLabel">1.4</span></span>
+      </div>
+      <div class="panel-stat" id="s2">
+        <span class="dot dot-green"></span>
+        Pré-processamento desativado
+      </div>
+    </div>
+
+    <!-- Painel 3: Canny -->
+    <div class="panel" id="p3">
+      <div class="panel-label">
+        <span class="name">Bordas (Canny)</span>
+        <span class="step">Estágio 3</span>
+        <span class="fps" id="fps3"></span>
+      </div>
+      <div class="panel-canvas-wrap">
+        <canvas id="c3"></canvas>
+        <span class="overlay-label">Hysteresis thr</span>
+      </div>
+      <div class="panel-stat" id="s3">
+        <span class="dot dot-pink"></span>
+        Detecção desativada
+      </div>
+    </div>
+
+    <!-- Painel 4: COCO-SSD -->
+    <div class="panel" id="p4">
+      <div class="panel-label">
+        <span class="name">Objetos (COCO-SSD)</span>
+        <span class="step">Estágio 4</span>
+        <span class="fps" id="fps4"></span>
+      </div>
+      <div class="panel-canvas-wrap">
+        <canvas id="c4"></canvas>
+        <span class="overlay-label">TensorFlow.js</span>
+      </div>
+      <div class="panel-stat" id="s4">
+        <span class="dot dot-amber"></span>
+        Carregando modelo…
+      </div>
+    </div>
+
+  </div>
+
+  <div class="controls-bar">
+    <button id="startBtn" class="btn-primary">Iniciar câmera</button>
+    <button id="stopBtn" disabled>Parar</button>
+    <button id="snapBtn" disabled>Salvar imagem</button>
+
+    <div class="ctrl-group">
+      <label class="inline">
+        Câmera
+        <select id="cameraSelect"><option value="">Padrão</option></select>
+      </label>
+
+      <label class="inline">
+        Low thr <span id="lowVal">30</span>
+        <input type="range" id="lowThr" min="5" max="100" value="30" step="1">
+      </label>
+      <label class="inline">
+        High thr <span id="highVal">80</span>
+        <input type="range" id="highThr" min="20" max="200" value="80" step="1">
+      </label>
+      <label class="inline">
+        σ blur <span id="sigmaVal">1.4</span>
+        <input type="range" id="sigmaRange" min="0.5" max="3.0" value="1.4" step="0.1">
+      </label>
+    </div>
+  </div>
+
+  <div id="errorBox" class="error"></div>
+
+  <video id="video" autoplay playsinline muted></video>
+
+  <!-- TensorFlow.js + COCO-SSD -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+
+  <script>
+  (() => {
+    /* ── ELEMENTOS ── */
+    const video      = document.getElementById("video");
+    const c1         = document.getElementById("c1");
+    const c2         = document.getElementById("c2");
+    const c3         = document.getElementById("c3");
+    const c4         = document.getElementById("c4");
+    const ctx1       = c1.getContext("2d", { willReadFrequently: true });
+    const ctx2       = c2.getContext("2d", { willReadFrequently: true });
+    const ctx3       = c3.getContext("2d", { willReadFrequently: true });
+    const ctx4       = c4.getContext("2d");
+    const startBtn   = document.getElementById("startBtn");
+    const stopBtn    = document.getElementById("stopBtn");
+    const snapBtn    = document.getElementById("snapBtn");
+    const camSel     = document.getElementById("cameraSelect");
+    const lowThrEl   = document.getElementById("lowThr");
+    const highThrEl  = document.getElementById("highThr");
+    const sigmaEl    = document.getElementById("sigmaRange");
+    const lowValEl   = document.getElementById("lowVal");
+    const highValEl  = document.getElementById("highVal");
+    const sigmaValEl = document.getElementById("sigmaVal");
+    const sigmaLbEl  = document.getElementById("sigmaLabel");
+    const statusEl   = document.getElementById("status");
+    const errorBox   = document.getElementById("errorBox");
+    const s1         = document.getElementById("s1");
+    const s2         = document.getElementById("s2");
+    const s3         = document.getElementById("s3");
+    const s4         = document.getElementById("s4");
+    const fps1El     = document.getElementById("fps1");
+    const fps4El     = document.getElementById("fps4");
+
+    /* ── ESTADO ── */
+    let stream       = null;
+    let rafId        = null;
+    let cocoModel    = null;
+    let modelReady   = false;
+    let W = 0, H = 0;
+
+    // buffers reutilizáveis (alocados uma vez)
+    let grayBuf      = null;
+    let blurBuf      = null;
+    let gxBuf        = null;
+    let gyBuf        = null;
+    let magBuf       = null;
+    let angleBuf     = null;
+    let nmsBuf       = null;
+
+    // fps
+    let lastFpsTime  = 0;
+    let frameCount   = 0;
+    let currentFps   = 0;
+
+    // detecção de objetos: roda a cada N frames para não travar
+    let detectionFrames  = 0;
+    const DETECT_EVERY   = 6;
+    let lastDetections   = [];
+
+    /* ── MODELO COCO-SSD ── */
+    (async () => {
+      try {
+        s4.innerHTML = `<span class="dot dot-amber"></span>Carregando TF.js + COCO-SSD…`;
+        cocoModel = await cocoSsd.load({ base: "mobilenet_v2" });
+        modelReady = true;
+        s4.innerHTML = `<span class="dot dot-amber"></span>Modelo pronto — 80 classes`;
+      } catch (e) {
+        s4.innerHTML = `<span class="dot dot-amber"></span>Erro ao carregar modelo: ${e.message}`;
+      }
+    })();
+
+    /* ── CÂMERAS ── */
+    async function refreshCameras(preferDeviceId = "") {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const cams = devs.filter(d => d.kind === "videoinput");
+        camSel.innerHTML = "";
+        cams.forEach(cam => {
+          const opt = document.createElement("option");
+          opt.value = cam.deviceId;
+          opt.textContent = cam.label || `Câmera ${cam.deviceId.slice(0, 6)}`;
+          if (cam.deviceId === preferDeviceId) opt.selected = true;
+          camSel.appendChild(opt);
+        });
+        // preferir Logitech/BRIO
+        if (!preferDeviceId) {
+          const brio = cams.find(c => /brio|logitech/i.test(c.label));
+          if (brio) camSel.value = brio.deviceId;
+        }
+      } catch {}
+    }
+
+    /* ── INICIAR / PARAR ── */
+    async function startCamera() {
+      errorBox.textContent = "";
+      if (!navigator.mediaDevices?.getUserMedia) {
+        errorBox.textContent = "Navegador não suporta acesso à câmera.";
+        return;
+      }
+      stopCamera();
+      try {
+        const deviceId = camSel.value;
+        const constraints = {
+          video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+          audio: false
+        };
+        if (deviceId) constraints.video.deviceId = { exact: deviceId };
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = stream;
+        await video.play();
+        W = video.videoWidth;
+        H = video.videoHeight;
+        [c1, c2, c3, c4].forEach(c => { c.width = W; c.height = H; });
+        allocBuffers();
+        setActive(true);
+        const activeId = stream.getVideoTracks()[0]?.getSettings?.().deviceId || deviceId;
+        await refreshCameras(activeId);
+        loop();
+      } catch (e) {
+        const msgs = {
+          NotAllowedError: "Permissão negada. Autorize o uso da câmera no navegador.",
+          NotFoundError: "Nenhuma câmera encontrada.",
+          NotReadableError: "Câmera em uso por outro aplicativo. Feche Zoom, Teams, OBS etc.",
+          SecurityError: "Abra em HTTPS ou http://localhost.",
+          OverconstrainedError: "Configuração não suportada pela câmera."
+        };
+        errorBox.textContent = (msgs[e.name] || "Não foi possível abrir a câmera.") + ` [${e.name}]`;
+        stopCamera();
+        await refreshCameras();
+      }
+    }
+
+    function stopCamera() {
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      video.srcObject = null;
+      [ctx1, ctx2, ctx3, ctx4].forEach((cx, i) => {
+        const cv = [c1,c2,c3,c4][i];
+        cx.clearRect(0, 0, cv.width, cv.height);
+      });
+      lastDetections = [];
+      setActive(false);
+    }
+
+    function setActive(on) {
+      startBtn.disabled = on;
+      stopBtn.disabled  = !on;
+      snapBtn.disabled  = !on;
+      statusEl.textContent = on ? "Câmera ativa" : "Câmera desligada";
+      statusEl.classList.toggle("active", on);
+      if (!on) {
+        s1.innerHTML = `<span class="dot dot-blue"></span>Aguardando câmera…`;
+        s2.innerHTML = `<span class="dot dot-green"></span>Pré-processamento desativado`;
+        s3.innerHTML = `<span class="dot dot-pink"></span>Detecção desativada`;
+        [fps1El, fps4El].forEach(el => { el.textContent = ""; el.classList.remove("visible"); });
+      }
+    }
+
+    /* ── BUFFERS ── */
+    function allocBuffers() {
+      const n = W * H;
+      grayBuf  = new Float32Array(n);
+      blurBuf  = new Float32Array(n);
+      gxBuf    = new Float32Array(n);
+      gyBuf    = new Float32Array(n);
+      magBuf   = new Float32Array(n);
+      angleBuf = new Float32Array(n);
+      nmsBuf   = new Float32Array(n);
+    }
+
+    /* ══════════════════════════════════════════════
+       PIPELINE DE PROCESSAMENTO
+    ══════════════════════════════════════════════ */
+
+    /* 1. Grayscale */
+    function toGray(rgba, out) {
+      for (let i = 0, j = 0; i < rgba.length; i += 4, j++) {
+        out[j] = rgba[i] * 0.299 + rgba[i+1] * 0.587 + rgba[i+2] * 0.114;
+      }
+    }
+
+    /* 2. Gaussian blur separável */
+    function buildGaussianKernel(sigma) {
+      const r = Math.max(1, Math.ceil(sigma * 3));
+      const size = 2 * r + 1;
+      const k = new Float32Array(size);
+      let sum = 0;
+      for (let i = 0; i < size; i++) {
+        const x = i - r;
+        k[i] = Math.exp(-(x*x) / (2*sigma*sigma));
+        sum += k[i];
+      }
+      for (let i = 0; i < size; i++) k[i] /= sum;
+      return { k, r };
+    }
+
+    let _gaussCache = null;
+    let _gaussSigma = -1;
+    function getGaussian(sigma) {
+      if (_gaussSigma !== sigma || !_gaussCache) {
+        _gaussCache = buildGaussianKernel(sigma);
+        _gaussSigma = sigma;
+      }
+      return _gaussCache;
+    }
+
+    function gaussBlur(src, dst, W, H, sigma) {
+      const { k, r } = getGaussian(sigma);
+      const tmp = new Float32Array(W * H);
+      // horizontal
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          let v = 0;
+          for (let i = -r; i <= r; i++) {
+            const xx = Math.min(W-1, Math.max(0, x+i));
+            v += src[y*W+xx] * k[i+r];
+          }
+          tmp[y*W+x] = v;
+        }
+      }
+      // vertical
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          let v = 0;
+          for (let i = -r; i <= r; i++) {
+            const yy = Math.min(H-1, Math.max(0, y+i));
+            v += tmp[yy*W+x] * k[i+r];
+          }
+          dst[y*W+x] = v;
+        }
+      }
+    }
+
+    /* 3. Sobel */
+    function sobel(src, gx, gy, mag, ang, W, H) {
+      for (let y = 1; y < H-1; y++) {
+        for (let x = 1; x < W-1; x++) {
+          const tl = src[(y-1)*W+(x-1)], tc = src[(y-1)*W+x], tr = src[(y-1)*W+(x+1)];
+          const ml = src[y*W+(x-1)],                           mr = src[y*W+(x+1)];
+          const bl = src[(y+1)*W+(x-1)], bc = src[(y+1)*W+x], br = src[(y+1)*W+(x+1)];
+          const gX = -tl - 2*ml - bl + tr + 2*mr + br;
+          const gY = -tl - 2*tc - tr + bl + 2*bc + br;
+          const idx = y*W+x;
+          gx[idx]  = gX;
+          gy[idx]  = gY;
+          mag[idx] = Math.sqrt(gX*gX + gY*gY);
+          ang[idx] = Math.atan2(gY, gX);
+        }
+      }
+    }
+
+    /* 4. Non-maximum suppression */
+    function nms(mag, ang, out, W, H) {
+      out.fill(0);
+      const PI = Math.PI;
+      for (let y = 1; y < H-1; y++) {
+        for (let x = 1; x < W-1; x++) {
+          const idx = y*W+x;
+          const m = mag[idx];
+          let a = ang[idx] * 180 / PI;
+          if (a < 0) a += 180;
+
+          let n1, n2;
+          if ((a < 22.5) || (a >= 157.5)) {
+            n1 = mag[y*W+(x-1)]; n2 = mag[y*W+(x+1)];
+          } else if (a < 67.5) {
+            n1 = mag[(y-1)*W+(x+1)]; n2 = mag[(y+1)*W+(x-1)];
+          } else if (a < 112.5) {
+            n1 = mag[(y-1)*W+x]; n2 = mag[(y+1)*W+x];
+          } else {
+            n1 = mag[(y-1)*W+(x-1)]; n2 = mag[(y+1)*W+(x+1)];
+          }
+          out[idx] = (m >= n1 && m >= n2) ? m : 0;
+        }
+      }
+    }
+
+    /* 5. Double threshold + hysteresis (iterativo, sem recursão) */
+    function hysteresis(nmsMap, out, W, H, lowThr, highThr) {
+      const STRONG = 255, WEAK = 128, NONE = 0;
+      const labels = new Uint8Array(W * H);
+      for (let i = 0; i < nmsMap.length; i++) {
+        const v = nmsMap[i];
+        labels[i] = v >= highThr ? STRONG : v >= lowThr ? WEAK : NONE;
+      }
+      // propaga STRONG para WEAK vizinhos
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (let y = 1; y < H-1; y++) {
+          for (let x = 1; x < W-1; x++) {
+            const i = y*W+x;
+            if (labels[i] !== WEAK) continue;
+            const nb = [
+              labels[(y-1)*W+(x-1)], labels[(y-1)*W+x], labels[(y-1)*W+(x+1)],
+              labels[y*W+(x-1)],                         labels[y*W+(x+1)],
+              labels[(y+1)*W+(x-1)], labels[(y+1)*W+x], labels[(y+1)*W+(x+1)]
+            ];
+            if (nb.includes(STRONG)) { labels[i] = STRONG; changed = true; }
+          }
+        }
+      }
+      out.fill(0);
+      for (let i = 0; i < labels.length; i++) {
+        out[i] = labels[i] === STRONG ? 255 : 0;
+      }
+    }
+
+    /* ── RENDER DOS PAINÉIS ── */
+    function renderGrayBlur(sigma) {
+      const imgD = ctx2.createImageData(W, H);
+      const d = imgD.data;
+      for (let i = 0, j = 0; j < blurBuf.length; i += 4, j++) {
+        const v = Math.min(255, blurBuf[j]);
+        d[i] = v; d[i+1] = v; d[i+2] = v; d[i+3] = 255;
+      }
+      ctx2.putImageData(imgD, 0, 0);
+      s2.innerHTML = `<span class="dot dot-green"></span>Gaussian σ=${sigma.toFixed(1)} · ${W}×${H}`;
+    }
+
+    function renderCanny(edgeMap) {
+      const imgD = ctx3.createImageData(W, H);
+      const d = imgD.data;
+      for (let i = 0, j = 0; j < edgeMap.length; i += 4, j++) {
+        const v = edgeMap[j];
+        // colorir bordas em magenta para visual mais rico
+        d[i]   = v;
+        d[i+1] = 0;
+        d[i+2] = v;
+        d[i+3] = 255;
+      }
+      ctx3.putImageData(imgD, 0, 0);
+      const edgePx = edgeMap.reduce((acc, v) => acc + (v > 0 ? 1 : 0), 0);
+      const pct = ((edgePx / (W*H)) * 100).toFixed(1);
+      s3.innerHTML = `<span class="dot dot-pink"></span>Bordas detectadas: ${edgePx.toLocaleString()} px (${pct}%)`;
+    }
+
+    function renderDetections(dets) {
+      ctx4.drawImage(video, 0, 0, W, H);
+      if (!dets.length) return;
+
+      dets.forEach(det => {
+        const [x, y, w, h] = det.bbox;
+        const score = (det.score * 100).toFixed(0);
+        const label = `${det.class} ${score}%`;
+
+        ctx4.strokeStyle = "#f0c26e";
+        ctx4.lineWidth   = 2;
+        ctx4.strokeRect(x, y, w, h);
+
+        const tw = ctx4.measureText(label).width + 8;
+        ctx4.fillStyle = "rgba(30,18,0,0.82)";
+        ctx4.fillRect(x, y - 18, tw, 18);
+
+        ctx4.fillStyle   = "#f0c26e";
+        ctx4.font        = "bold 11px monospace";
+        ctx4.fillText(label, x + 4, y - 4);
+      });
+
+      const names = [...new Set(dets.map(d => d.class))].join(", ");
+      s4.innerHTML = `<span class="dot dot-amber"></span>${dets.length} objeto(s): ${names}`;
+    }
+
+    /* ── LOOP PRINCIPAL ── */
+    async function loop() {
+      if (!stream || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
+
+      // ── painel 1: original ──
+      ctx1.drawImage(video, 0, 0, W, H);
+      const rawData = ctx1.getImageData(0, 0, W, H).data;
+      const sigma = parseFloat(sigmaEl.value);
+      const lowThr  = parseInt(lowThrEl.value);
+      const highThr = parseInt(highThrEl.value);
+
+      // ── painel 2: grayscale + blur ──
+      toGray(rawData, grayBuf);
+      gaussBlur(grayBuf, blurBuf, W, H, sigma);
+      renderGrayBlur(sigma);
+
+      // ── painel 3: Canny ──
+      sobel(blurBuf, gxBuf, gyBuf, magBuf, angleBuf, W, H);
+      nms(magBuf, angleBuf, nmsBuf, W, H);
+      const edgeOut = new Uint8Array(W * H);
+      hysteresis(nmsBuf, edgeOut, W, H, lowThr, highThr);
+      renderCanny(edgeOut);
+
+      // ── painel 4: COCO-SSD ──
+      detectionFrames++;
+      if (modelReady && cocoModel && detectionFrames % DETECT_EVERY === 0) {
+        try {
+          lastDetections = await cocoModel.detect(video, 10, 0.4);
+        } catch {}
+      }
+      renderDetections(lastDetections);
+
+      // ── fps ──
+      frameCount++;
+      const now = performance.now();
+      if (now - lastFpsTime >= 1000) {
+        currentFps = frameCount;
+        frameCount = 0;
+        lastFpsTime = now;
+        const fStr = `${currentFps} fps`;
+        fps1El.textContent = fStr; fps1El.classList.add("visible");
+        fps4El.textContent = fStr; fps4El.classList.add("visible");
+        s1.innerHTML = `<span class="dot dot-blue"></span>${W}×${H} · ${fStr} · espelhado`;
+      }
+
+      // ── espelhar painel 1 (user-facing) ──
+      ctx1.save();
+      ctx1.scale(-1, 1);
+      ctx1.drawImage(video, -W, 0, W, H);
+      ctx1.restore();
+
+      rafId = requestAnimationFrame(loop);
+    }
+
+    /* ── SNAPSHOT (compõe os 4 painéis num PNG) ── */
+    function snapshot() {
+      const out = document.createElement("canvas");
+      const gap = 4;
+      out.width  = W * 4 + gap * 3;
+      out.height = H;
+      const cx = out.getContext("2d");
+      cx.fillStyle = "#080c17";
+      cx.fillRect(0, 0, out.width, out.height);
+      [[c1,0],[c2,1],[c3,2],[c4,3]].forEach(([cv, i]) => {
+        cx.drawImage(cv, i*(W+gap), 0, W, H);
+      });
+      const link = document.createElement("a");
+      link.download = `webcam-dsp-${Date.now()}.png`;
+      link.href = out.toDataURL("image/png");
+      link.click();
+    }
+
+    /* ── EVENTOS ── */
+    startBtn.addEventListener("click", startCamera);
+    stopBtn .addEventListener("click", stopCamera);
+    snapBtn .addEventListener("click", snapshot);
+
+    lowThrEl.addEventListener("input", () => { lowValEl.textContent = lowThrEl.value; });
+    highThrEl.addEventListener("input", () => { highValEl.textContent = highThrEl.value; });
+    sigmaEl.addEventListener("input", () => {
+      const v = parseFloat(sigmaEl.value).toFixed(1);
+      sigmaValEl.textContent = v;
+      sigmaLbEl.textContent = v;
+    });
+
+    camSel.addEventListener("change", () => { if (stream) startCamera(); });
+    navigator.mediaDevices?.addEventListener?.("devicechange", () => refreshCameras());
+    window.addEventListener("beforeunload", stopCamera);
+
+    setActive(false);
+    refreshCameras();
+  })();
+  </script>
+</body>
+</html>

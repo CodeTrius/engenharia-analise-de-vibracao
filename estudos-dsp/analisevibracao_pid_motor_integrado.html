@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DSP + PID Integrado ao Motor</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root{
+      --bg:#0e1117;--panel:#111827;--panel2:#0f172a;--border:#334155;--text:#f8fafc;--muted:#94a3b8;
+      --blue:#2563eb;--green:#16a34a;--yellow:#ca8a04;--red:#dc2626;--cyan:#0891b2;
+    }
+    *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Segoe UI,Arial,sans-serif}
+    header{padding:28px 34px 18px;background:linear-gradient(135deg,#0f172a,#111827);border-bottom:1px solid var(--border)}
+    header h1{margin:0;font-size:30px} header p{max-width:1180px;margin:10px 0 0;color:var(--muted);line-height:1.55}
+    main{padding:22px 34px 42px}.layout{display:grid;grid-template-columns:380px 1fr;gap:22px;align-items:start}
+    .panel,.card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:18px}.panel h2,.card h2{margin:0 0 13px;font-size:18px}.panel h3{margin:18px 0 10px;font-size:14px;color:#e2e8f0}
+    .field{display:flex;flex-direction:column;gap:6px;margin-bottom:11px}label{font-size:12.5px;color:#cbd5e1}input,select{width:100%;padding:9px 10px;background:#020617;border:1px solid var(--border);border-radius:9px;color:var(--text);font-size:13.5px}input:focus,select:focus{outline:1px solid var(--blue)}
+    .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.row3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    button{width:100%;padding:13px 14px;background:var(--blue);border:0;border-radius:10px;color:white;font-weight:800;cursor:pointer;margin-top:6px}button:hover{filter:brightness(1.1)}
+    .pid-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}.pid-card{background:var(--panel2);border:1px solid var(--border);border-radius:16px;padding:15px}.pid-card h2{margin:0 0 5px;font-size:17px}.pid-card p{margin:0 0 12px;color:var(--muted);font-size:12.5px;line-height:1.45}
+    .chart{width:100%;height:420px}.card{overflow-x:auto}.small{font-size:12px;color:var(--muted);line-height:1.45}.badge{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:4px 9px;color:#cbd5e1;font-size:12px;margin:0 6px 6px 0;background:#020617}
+    table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--border);border-radius:14px;overflow:hidden}th,td{padding:10px;border-bottom:1px solid var(--border);font-size:12.5px;text-align:left;vertical-align:top}th{background:#0f172a;color:#e2e8f0}tr:last-child td{border-bottom:0}.diag{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.diag-card{background:var(--panel2);border:1px solid var(--border);border-radius:16px;padding:15px}.diag-card h3{margin:0 0 8px;font-size:16px}.diag-card p{margin:6px 0;color:var(--muted);font-size:13px;line-height:1.4}.good{border-color:var(--green)}.warn{border-color:var(--yellow)}.bad{border-color:var(--red)}
+    .formula{background:#020617;border:1px solid var(--border);border-radius:14px;padding:15px;color:#cbd5e1;line-height:1.65}code{color:#f8fafc}.hidden{display:none}
+    @media(max-width:1200px){.layout{grid-template-columns:1fr}.pid-grid,.diag{grid-template-columns:1fr}.row3{grid-template-columns:1fr}.row2{grid-template-columns:1fr}main{padding:18px}header{padding:24px 18px}}
+  </style>
+</head>
+<body>
+<header>
+  <h1>DSP + PID Integrado ao Motor, Sensores, Aquisição e Anti-aliasing</h1>
+  <p>
+    Nesta versão o PID não fica separado: ele controla o PWM do motor, a rotação dinâmica gera vibração,
+    o sinal passa por sensor, DLPF, anti-aliasing, amostragem, jitter, dropout, ADC/ENOB, filtro DSP pós-ADC,
+    FFT, harmônicas 1X a 6X e diagnóstico.
+  </p>
+</header>
+<main>
+  <div class="layout">
+    <aside>
+      <section class="panel">
+        <h2>Controle do Motor</h2>
+        <div class="field"><label>Modo de operação</label><select id="operacao"><option value="comparar" selected>Comparar PID 1, PID 2 e PID 3</option><option value="pid1">Usar apenas PID 1</option><option value="pid2">Usar apenas PID 2</option><option value="pid3">Usar apenas PID 3</option><option value="fixo">Sem PID: RPM fixo ideal</option></select></div>
+        <div class="field"><label>Estratégia do erro</label><select id="modoControle"><option value="rpm" selected>Controle de velocidade RPM</option><option value="vibracao">Controle de vibração RMS</option><option value="hibrido">Controle híbrido RPM + vibração</option></select></div>
+        <div class="row2"><div class="field"><label>Setpoint RPM</label><input id="setpointRPM" type="number" value="1800" step="100"></div><div class="field"><label>Referência RMS vibração (g)</label><input id="setpointVib" type="number" value="0.055" step="0.005"></div></div>
+        <div class="row2"><div class="field"><label>Peso da penalização de vibração</label><input id="pesoVibracao" type="number" value="1.20" step="0.10"></div><div class="field"><label>Escala do erro de vibração</label><input id="escalaVibracao" type="number" value="1000" step="100"></div></div>
+      </section>
+
+      <section class="panel">
+        <h2>Motor e Carga</h2>
+        <div class="row2"><div class="field"><label>RPM máximo do motor</label><input id="rpmMax" type="number" value="3000" step="100"></div><div class="field"><label>Constante de tempo τ (s)</label><input id="tauMotor" type="number" value="0.45" step="0.05"></div></div>
+        <div class="row2"><div class="field"><label>Atraso de atuação (s)</label><input id="atraso" type="number" value="0.025" step="0.005"></div><div class="field"><label>Limite aceleração (RPM/s)</label><input id="limiteAceleracao" type="number" value="6500" step="500"></div></div>
+        <div class="row3"><div class="field"><label>Carga inicial (%)</label><input id="cargaInicial" type="number" value="8" step="1"></div><div class="field"><label>Degrau carga em (s)</label><input id="tempoDegrauCarga" type="number" value="3" step="0.5"></div><div class="field"><label>Carga final (%)</label><input id="cargaFinal" type="number" value="22" step="1"></div></div>
+      </section>
+
+      <section class="panel">
+        <h2>Aquisição</h2>
+        <div class="row2"><div class="field"><label>Duração (s)</label><input id="tempoSim" type="number" value="6" step="0.5"></div><div class="field"><label>Fs saída/DSP (Hz)</label><input id="fs" type="number" value="500" step="50"></div></div>
+        <div class="row2"><div class="field"><label>Oversampling analógico</label><input id="oversampling" type="number" value="4" step="1"></div><div class="field"><label>Jitter amostragem (µs RMS)</label><input id="jitterUs" type="number" value="2.0" step="0.5"></div></div>
+        <div class="row2"><div class="field"><label>Dropout de amostras (%)</label><input id="dropoutPct" type="number" value="0.0" step="0.1"></div><div class="field"><label>Ruído medição RPM</label><input id="ruidoRPM" type="number" value="4" step="0.5"></div></div>
+      </section>
+
+      <section class="panel">
+        <h2>Sensores e ADC</h2>
+        <div class="field"><label>Canal analisado</label><select id="canal"><option value="acc_res" selected>Resultante acelerômetro</option><option value="ax">Acelerômetro X</option><option value="ay">Acelerômetro Y</option><option value="az">Acelerômetro Z</option><option value="gx">Giroscópio X</option><option value="gy">Giroscópio Y</option><option value="gz">Giroscópio Z</option></select></div>
+        <div class="row3"><div class="field"><label>Faixa Acc ±g</label><input id="accRange" type="number" value="16" step="1"></div><div class="field"><label>Faixa Gyro ±°/s</label><input id="gyroRange" type="number" value="250" step="50"></div><div class="field"><label>Bits ADC</label><input id="bitsADC" type="number" value="16" step="1"></div></div>
+        <div class="row2"><div class="field"><label>ENOB efetivo</label><input id="enob" type="number" value="14.5" step="0.5"></div><div class="field"><label>Erro escala sensor (%)</label><input id="scalePct" type="number" value="3.0" step="0.5"></div></div>
+        <div class="row2"><div class="field"><label>Cross-axis (%)</label><input id="crossPct" type="number" value="2.0" step="0.5"></div><div class="field"><label>Bias acelerômetro (g)</label><input id="accBias" type="number" value="0.015" step="0.001"></div></div>
+      </section>
+
+      <section class="panel">
+        <h2>DLPF, Anti-aliasing e DSP</h2>
+        <div class="row3"><div class="field"><label>DLPF Acc (Hz)</label><input id="dlpfAcc" type="number" value="92" step="5"></div><div class="field"><label>DLPF Gyro (Hz)</label><input id="dlpfGyro" type="number" value="92" step="5"></div><div class="field"><label>DLPF Mag (Hz)</label><input id="dlpfMag" type="number" value="50" step="5"></div></div>
+        <div class="field"><label>Anti-aliasing pré-ADC</label><select id="aaEnabled"><option value="sim" selected>Ativado</option><option value="nao">Desativado</option></select></div>
+        <div class="row2"><div class="field"><label>Corte anti-aliasing (Hz)</label><input id="aaCutoff" type="number" value="180" step="10"></div><div class="field"><label>Corte filtro DSP pós-ADC (Hz)</label><input id="fcDSP" type="number" value="120" step="10"></div></div>
+      </section>
+
+      <section class="panel">
+        <h2>Vibração da Máquina</h2>
+        <div class="row2"><div class="field"><label>Condição mecânica</label><select id="condicao"><option value="saudavel">Máquina saudável</option><option value="desbalanceamento" selected>Desbalanceamento</option><option value="desalinhamento">Desalinhamento</option><option value="folga">Folga mecânica</option><option value="rolamento">Falha em rolamento</option></select></div><div class="field"><label>Severidade</label><input id="severidade" type="number" value="1.0" step="0.1"></div></div>
+        <div class="row2"><div class="field"><label>Vibração base (g)</label><input id="vibBase" type="number" value="0.012" step="0.001"></div><div class="field"><label>Desbalanceamento eq.</label><input id="desbalanceamento" type="number" value="0.045" step="0.005"></div></div>
+        <div class="row3"><div class="field"><label>RPM ressonância</label><input id="rpmRessonancia" type="number" value="1850" step="50"></div><div class="field"><label>Largura ressonância</label><input id="larguraRessonancia" type="number" value="220" step="20"></div><div class="field"><label>Ganho ressonância (g)</label><input id="ganhoRessonancia" type="number" value="0.12" step="0.01"></div></div>
+        <div class="field"><label>Ruído mecânico vibração (g)</label><input id="ruidoVib" type="number" value="0.006" step="0.001"></div>
+      </section>
+
+      <section class="panel"><h2>Executar</h2><button onclick="atualizarSimulacao()">Atualizar Simulação</button><p class="small">Para o relatório, compare PID 1/2/3 em RPM, PWM, RMS de vibração, FFT e harmônicas.</p></section>
+    </aside>
+
+    <section>
+      <div class="pid-grid">
+        <div class="pid-card"><h2>PID 1</h2><p>Mais agressivo.</p><div class="field"><label>Kp</label><input id="kp1" type="number" value="0.008" step="0.001"></div><div class="field"><label>Ki</label><input id="ki1" type="number" value="0.020" step="0.001"></div><div class="field"><label>Kd</label><input id="kd1" type="number" value="0.0005" step="0.0001"></div></div>
+        <div class="pid-card"><h2>PID 2</h2><p>Equilibrado.</p><div class="field"><label>Kp</label><input id="kp2" type="number" value="0.005" step="0.001"></div><div class="field"><label>Ki</label><input id="ki2" type="number" value="0.010" step="0.001"></div><div class="field"><label>Kd</label><input id="kd2" type="number" value="0.0010" step="0.0001"></div></div>
+        <div class="pid-card"><h2>PID 3</h2><p>Conservador.</p><div class="field"><label>Kp</label><input id="kp3" type="number" value="0.003" step="0.001"></div><div class="field"><label>Ki</label><input id="ki3" type="number" value="0.006" step="0.001"></div><div class="field"><label>Kd</label><input id="kd3" type="number" value="0.0020" step="0.0001"></div></div>
+      </div>
+      <div id="resumoBadges" class="card"></div>
+      <div class="card"><h2>RPM do Motor Controlado</h2><div id="graficoRPM" class="chart"></div></div>
+      <div class="card"><h2>PWM Aplicado</h2><div id="graficoPWM" class="chart"></div></div>
+      <div class="card"><h2>Vibração Após Sensor + Anti-aliasing + ADC + Filtro DSP</h2><div id="graficoVibracao" class="chart"></div></div>
+      <div class="card"><h2>FFT com Harmônicas 1X até 6X</h2><div id="graficoFFT" class="chart"></div></div>
+      <div class="card"><h2>Harmônicas 1ª a 6ª Ordem</h2><div id="tabelaHarmonicas"></div></div>
+      <div class="card"><h2>Tabela Comparativa Integrada</h2><div id="tabelaMetricas"></div></div>
+      <div class="diag" id="diagnosticos"></div>
+      <div class="card formula"><h2>Encadeamento do modelo</h2><code>PID → PWM → motor → RPM(t) → vibração(t) → sensor/DLPF → anti-aliasing → amostragem/jitter/dropout → ADC/ENOB → DSP → FFT/harmônicas/diagnóstico</code></div>
+    </section>
+  </div>
+</main>
+<script>
+  const COLORS = {bg:'#111827', grid:'#334155', text:'#f8fafc'};
+  function v(id){return parseFloat(document.getElementById(id).value)}
+  function s(id){return document.getElementById(id).value}
+  function clamp(x,a,b){return Math.min(Math.max(x,a),b)}
+  function mean(a){return a.length?a.reduce((x,y)=>x+y,0)/a.length:0}
+  function rms(a){return a.length?Math.sqrt(a.reduce((x,y)=>x+y*y,0)/a.length):0}
+  function maxAbs(a){return a.reduce((m,x)=>Math.max(m,Math.abs(x)),0)}
+  function fmt(x,n=3){return Number.isFinite(x)?Number(x).toFixed(n):'—'}
+  function rngSeed(seed){return function(){let t=seed+=0x6D2B79F5;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+  function randn(rng){let u=0,w=0;while(u===0)u=rng();while(w===0)w=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*w)}
+  function lp(prev,x,fc,dt){if(fc<=0)return x;const a=Math.exp(-2*Math.PI*fc*dt);return a*prev+(1-a)*x}
+  function adcQuant(x,fullScale,bits,enob,rng){const fs=Math.max(fullScale,1e-9);const lsb=(2*fs)/Math.pow(2,bits);let xc=clamp(x,-fs,fs-lsb);let q=Math.round(xc/lsb)*lsb;if(enob<bits){const qn=lsb/Math.sqrt(12)*Math.sqrt(Math.max(0,Math.pow(2,2*(bits-enob))-1));q+=randn(rng)*qn}return q}
+  function nextPow2(n){let p=1;while(p<n)p<<=1;return p}
+  function fftRadix2(re,im){const n=re.length;re=re.slice();im=im.slice();let j=0;for(let i=1;i<n;i++){let bit=n>>1;while(j&bit){j^=bit;bit>>=1}j^=bit;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}for(let len=2;len<=n;len<<=1){const ang=-2*Math.PI/len,wr0=Math.cos(ang),wi0=Math.sin(ang);for(let i=0;i<n;i+=len){let wr=1,wi=0;for(let k=0;k<len/2;k++){const ur=re[i+k],ui=im[i+k];const vr=re[i+k+len/2]*wr-im[i+k+len/2]*wi;const vi=re[i+k+len/2]*wi+im[i+k+len/2]*wr;re[i+k]=ur+vr;im[i+k]=ui+vi;re[i+k+len/2]=ur-vr;im[i+k+len/2]=ui-vi;const nwr=wr*wr0-wi*wi0,nwi=wr*wi0+wi*wr0;wr=nwr;wi=nwi}}}return{re,im}}
+  function calcFFT(signal,fs){const n0=signal.length;if(n0<8)return{freq:[],mag:[],dominante:0,magDominante:0};const n=nextPow2(n0);const m=mean(signal);let re=new Array(n).fill(0),im=new Array(n).fill(0);for(let i=0;i<n0;i++){const win=0.5-0.5*Math.cos(2*Math.PI*i/(n0-1));re[i]=(signal[i]-m)*win}const F=fftRadix2(re,im);let freq=[],mag=[],dom=0,md=0;for(let k=1;k<n/2;k++){const f=k*fs/n;const a=(2/n0)*Math.hypot(F.re[k],F.im[k]);freq.push(f);mag.push(a);if(f>1&&a>md){dom=f;md=a}}return{freq,mag,dominante:dom,magDominante:md}}
+  function config(){return{operacao:s('operacao'),modo:s('modoControle'),setRPM:v('setpointRPM'),setVib:v('setpointVib'),pesoVib:v('pesoVibracao'),escalaVib:v('escalaVibracao'),rpmMax:v('rpmMax'),tau:v('tauMotor'),atraso:v('atraso'),accelLim:v('limiteAceleracao'),tempo:v('tempoSim'),fs:v('fs'),oversampling:v('oversampling'),jitterUs:v('jitterUs'),dropout:v('dropoutPct'),ruidoRPM:v('ruidoRPM'),carga0:v('cargaInicial'),tCarga:v('tempoDegrauCarga'),carga1:v('cargaFinal'),canal:s('canal'),accRange:v('accRange'),gyroRange:v('gyroRange'),bits:v('bitsADC'),enob:v('enob'),scalePct:v('scalePct'),crossPct:v('crossPct'),accBias:v('accBias'),dlpfAcc:v('dlpfAcc'),dlpfGyro:v('dlpfGyro'),dlpfMag:v('dlpfMag'),aa:s('aaEnabled')==='sim',aaCut:v('aaCutoff'),fcDSP:v('fcDSP'),cond:s('condicao'),sev:v('severidade'),vibBase:v('vibBase'),desb:v('desbalanceamento'),rpmRes:v('rpmRessonancia'),largRes:v('larguraRessonancia'),gainRes:v('ganhoRessonancia'),ruidoVib:v('ruidoVib')}}
+  function getControllers(c){const all=[{nome:'PID 1',kp:v('kp1'),ki:v('ki1'),kd:v('kd1'),seed:101},{nome:'PID 2',kp:v('kp2'),ki:v('ki2'),kd:v('kd2'),seed:202},{nome:'PID 3',kp:v('kp3'),ki:v('ki3'),kd:v('kd3'),seed:303}];if(c.operacao==='comparar')return all;if(c.operacao==='pid1')return[all[0]];if(c.operacao==='pid2')return[all[1]];if(c.operacao==='pid3')return[all[2]];return[{nome:'RPM fixo ideal',kp:0,ki:0,kd:0,seed:404}]}
+  function machineVibration(phase,rpm,c,rng){const fv=clamp(rpm/c.rpmMax,0,1.5);const res=Math.exp(-0.5*Math.pow((rpm-c.rpmRes)/Math.max(c.largRes,1),2));let amp=c.vibBase+c.desb*fv*fv+c.gainRes*res;let sev=c.sev;let x=amp*Math.sin(phase),y=0.85*amp*Math.cos(phase+0.2),z=0.35*amp*Math.sin(phase+0.4);x+=0.45*amp*Math.sin(2*phase+0.35);y+=0.35*amp*Math.sin(2*phase+0.1);z+=0.22*amp*Math.sin(3*phase+0.7);if(c.cond==='desalinhamento'){x+=sev*0.25*amp*Math.sin(2*phase);z+=sev*0.55*amp*Math.sin(2*phase+0.1)}if(c.cond==='folga'){for(let h=3;h<=6;h++){x+=sev*(0.18*amp/h)*Math.sin(h*phase+0.2*h);y+=sev*(0.16*amp/h)*Math.cos(h*phase)}}if(c.cond==='rolamento'){const imp=Math.pow(Math.max(0,Math.sin(6*phase)),14);x+=sev*0.45*amp*imp;y+=sev*0.30*amp*imp;z+=sev*0.60*amp*imp}if(c.cond==='saudavel'){x*=0.55;y*=0.55;z*=0.55}x+=randn(rng)*c.ruidoVib;y+=randn(rng)*c.ruidoVib;z+=randn(rng)*c.ruidoVib;return{x,y,z,amp}}
+  function applySensorAxis(raw,prev,dlpf,aaCut,c,dt,rng,fullScale){let x=raw*(1+(randn(rng)*c.scalePct/100/3))+c.accBias+randn(rng)*0.0008*Math.sqrt(Math.max(dlpf,1));x=lp(prev.dlpf,x,dlpf,dt);let aa=x;if(c.aa)aa=lp(prev.aa,x,aaCut,dt);let q=adcQuant(aa,fullScale,c.bits,c.enob,rng);return{val:q,dlpf:x,aa:aa}}
+  function simulate(ctrl,c){const rng=rngSeed(ctrl.seed);const fs=c.fs,dtNom=1/fs,N=Math.floor(c.tempo*fs);let t=[],rpm=[],pwm=[],err=[],vib=[],vibR=[],channel=[],rpmMed=[];let y=0,integ=0,ePrev=0,dFilt=0,phase=0;let axP={dlpf:0,aa:0},ayP={dlpf:0,aa:0},azP={dlpf:0,aa:0},gxP={dlpf:0,aa:0},gyP={dlpf:0,aa:0},gzP={dlpf:0,aa:0};let chDSP=0;const delayN=Math.max(1,Math.floor(c.atraso*fs));let qPWM=new Array(delayN).fill(0);let winRMS=[],winN=Math.max(5,Math.floor(0.25*fs));let time=0;let fixed=c.operacao==='fixo';let pwmFF=clamp(c.setRPM/c.rpmMax,0,1);for(let k=0;k<N;k++){let dt=dtNom+randn(rng)*c.jitterUs*1e-6;dt=clamp(dt,dtNom*0.5,dtNom*1.5);time+=dt;const loadPct=time>=c.tCarga?c.carga1:c.carga0;const loadRPM=c.rpmMax*loadPct/100;let meas=y+randn(rng)*c.ruidoRPM;let fRot=Math.max(y,0)/60;phase+=2*Math.PI*fRot*dt;const vibObj=machineVibration(phase,y,c,rng);let axRaw=vibObj.x,ayRaw=vibObj.y,azRaw=vibObj.z;let gxRaw=2*Math.sin(phase)+0.8*Math.sin(2*phase),gyRaw=1.5*Math.cos(phase),gzRaw=0.8*Math.sin(3*phase);axRaw+=c.crossPct/100*(0.3*ayRaw+0.15*azRaw);ayRaw+=c.crossPct/100*(0.2*axRaw+0.1*azRaw);azRaw+=c.crossPct/100*(0.2*axRaw+0.2*ayRaw);let ax=applySensorAxis(axRaw,axP,c.dlpfAcc,c.aaCut,c,dt,rng,c.accRange);axP={dlpf:ax.dlpf,aa:ax.aa};let ay=applySensorAxis(ayRaw,ayP,c.dlpfAcc,c.aaCut,c,dt,rng,c.accRange);ayP={dlpf:ay.dlpf,aa:ay.aa};let az=applySensorAxis(azRaw,azP,c.dlpfAcc,c.aaCut,c,dt,rng,c.accRange);azP={dlpf:az.dlpf,aa:az.aa};let gx=applySensorAxis(gxRaw,gxP,c.dlpfGyro,c.aaCut,c,dt,rng,c.gyroRange);gxP={dlpf:gx.dlpf,aa:gx.aa};let gy=applySensorAxis(gyRaw,gyP,c.dlpfGyro,c.aaCut,c,dt,rng,c.gyroRange);gyP={dlpf:gy.dlpf,aa:gy.aa};let gz=applySensorAxis(gzRaw,gzP,c.dlpfGyro,c.aaCut,c,dt,rng,c.gyroRange);gzP={dlpf:gz.dlpf,aa:gz.aa};let ch=0;if(c.canal==='ax')ch=ax.val;else if(c.canal==='ay')ch=ay.val;else if(c.canal==='az')ch=az.val;else if(c.canal==='gx')ch=gx.val;else if(c.canal==='gy')ch=gy.val;else if(c.canal==='gz')ch=gz.val;else ch=Math.sqrt(ax.val*ax.val+ay.val*ay.val+az.val*az.val);chDSP=lp(chDSP,ch,c.fcDSP,dt);if(Math.random()<c.dropout/100 && channel.length){chDSP=channel[channel.length-1]}winRMS.push(chDSP);if(winRMS.length>winN)winRMS.shift();let rmsV=rms(winRMS);let e=0;if(fixed){e=0}else if(c.modo==='rpm'){e=c.setRPM-meas}else if(c.modo==='vibracao'){e=(c.setVib-rmsV)*c.escalaVib}else{const eRPM=c.setRPM-meas;const pen=c.pesoVib*Math.max(0,rmsV-c.setVib)*c.escalaVib;e=eRPM-pen}integ+=e*dt;integ=clamp(integ,-5000,5000);let dRaw=(e-ePrev)/dt;dFilt=0.85*dFilt+0.15*dRaw;let u=fixed?clamp(c.setRPM/c.rpmMax,0,1):(c.modo==='vibracao'?pwmFF+ctrl.kp*e+ctrl.ki*integ+ctrl.kd*dFilt:ctrl.kp*e+ctrl.ki*integ+ctrl.kd*dFilt);let us=clamp(u,0,1);if(u!==us)integ-=0.35*e*dt;qPWM.push(us);let uDelay=qPWM.shift();let yTarget=y+dt*((c.rpmMax*uDelay-y-loadRPM)/c.tau);let dy=clamp(yTarget-y,-c.accelLim*dt,c.accelLim*dt);y=Math.max(0,y+dy);t.push(time);rpm.push(y);pwm.push(us);err.push(e);vib.push(chDSP);vibR.push(rmsV);channel.push(chDSP);rpmMed.push(meas);ePrev=e}let fft=calcFFT(vib,fs);let harmonicas=harmonics(rpm,fft,6);let met=metrics(t,rpm,pwm,vib,vibR,c,fft,harmonicas);return{...ctrl,t,rpm,pwm,err,vib,vibR,rpmMed,fft,harmonicas,met}}
+  function harmonics(rpm,fft,maxO){if(!rpm.length||!fft.freq.length)return[];const st=Math.floor(rpm.length*0.5),rpmM=mean(rpm.slice(st)),fRot=rpmM/60;let rows=[];for(let o=1;o<=maxO;o++){let ft=o*fRot,idx=0,de=Infinity;for(let i=0;i<fft.freq.length;i++){let e=Math.abs(fft.freq[i]-ft);if(e<de){de=e;idx=i}}rows.push({ord:o,label:o+'X',rpmM,fRot,ft,ff:fft.freq[idx],mag:fft.mag[idx],erro:de})}return rows}
+  function metrics(t,rpm,pwm,vib,vibR,c,fft,h){const n=rpm.length,rFinal=rpm[n-1],rMax=Math.max(...rpm);let os=c.setRPM>0?Math.max(0,(rMax-c.setRPM)/c.setRPM*100):0;let eFinal=c.setRPM-rFinal;let t10=null,t90=null;for(let i=0;i<n;i++){if(t10===null&&rpm[i]>=0.1*c.setRPM)t10=t[i];if(t90===null&&rpm[i]>=0.9*c.setRPM)t90=t[i]}let tr=(t10!==null&&t90!==null)?t90-t10:NaN;let ts=NaN,band=0.02*c.setRPM;for(let i=0;i<n;i++){let ok=true;for(let j=i;j<n;j++){if(Math.abs(rpm[j]-c.setRPM)>band){ok=false;break}}if(ok){ts=t[i];break}}let en=pwm.reduce((a,x)=>a+x*x/c.fs,0);return{rFinal,rMax,os,eFinal,tr,ts,pwmMax:Math.max(...pwm)*100,pwmMed:mean(pwm)*100,energia:en,vibRMS:rms(vib),vibPico:maxAbs(vib),vibFinal:vibR[vibR.length-1],fDom:fft.dominante,magDom:fft.magDominante,h1:h[0]?.mag||0,h2:h[1]?.mag||0,h3:h[2]?.mag||0,h4:h[3]?.mag||0,h5:h[4]?.mag||0,h6:h[5]?.mag||0}}
+  function plotLayout(title,x,y){return{paper_bgcolor:COLORS.bg,plot_bgcolor:COLORS.bg,font:{color:COLORS.text},title,xaxis:{title:x,gridcolor:COLORS.grid},yaxis:{title:y,gridcolor:COLORS.grid},legend:{orientation:'h'},margin:{t:55,l:65,r:20,b:55}}}
+  function plotRPM(res,c){let traces=[{x:res[0].t,y:res[0].t.map(()=>c.setRPM),type:'scatter',mode:'lines',name:'Referência RPM',line:{dash:'dash'}}];res.forEach(r=>traces.push({x:r.t,y:r.rpm,type:'scatter',mode:'lines',name:r.nome}));Plotly.newPlot('graficoRPM',traces,plotLayout('Resposta dinâmica do motor controlado','Tempo (s)','RPM'),{responsive:true})}
+  function plotPWM(res){Plotly.newPlot('graficoPWM',res.map(r=>({x:r.t,y:r.pwm.map(x=>x*100),type:'scatter',mode:'lines',name:r.nome})),plotLayout('PWM gerado pelo controlador','Tempo (s)','PWM (%)'),{responsive:true})}
+  function plotVib(res){Plotly.newPlot('graficoVibracao',res.map(r=>({x:r.t,y:r.vib,type:'scatter',mode:'lines',name:r.nome})),plotLayout('Sinal analisado pelo DSP após aquisição','Tempo (s)','Amplitude'),{responsive:true})}
+  function plotFFT(res){let traces=[];res.forEach(r=>traces.push({x:r.fft.freq,y:r.fft.mag,type:'scatter',mode:'lines',name:'FFT '+r.nome}));res.forEach(r=>traces.push({x:r.harmonicas.map(h=>h.ff),y:r.harmonicas.map(h=>h.mag),type:'scatter',mode:'markers+text',name:'Harmônicas '+r.nome,text:r.harmonicas.map(h=>r.nome+' '+h.label),textposition:'top center',marker:{size:9}}));Plotly.newPlot('graficoFFT',traces,plotLayout('FFT do sinal adquirido com marcação 1X a 6X','Frequência (Hz)','Magnitude'),{responsive:true})}
+  function interpH(o){return o===1?'1X: rotação fundamental / desbalanceamento.':o===2?'2X: desalinhamento ou assimetria.':o===3?'3X: folga ou não linearidade.':'Ordem superior: folga, impacto, ressonância ou distorção.'}
+  function tableH(res){let html='<table><thead><tr><th>Controlador</th><th>Ordem</th><th>RPM médio</th><th>f_rot Hz</th><th>Freq. teórica</th><th>Freq. FFT</th><th>Magnitude</th><th>Erro Hz</th><th>Interpretação</th></tr></thead><tbody>';res.forEach(r=>r.harmonicas.forEach(h=>{html+=`<tr><td>${r.nome}</td><td>${h.label}</td><td>${fmt(h.rpmM,2)}</td><td>${fmt(h.fRot,3)}</td><td>${fmt(h.ft,3)}</td><td>${fmt(h.ff,3)}</td><td>${fmt(h.mag,6)}</td><td>${fmt(h.erro,3)}</td><td>${interpH(h.ord)}</td></tr>`}));html+='</tbody></table>';document.getElementById('tabelaHarmonicas').innerHTML=html}
+  function tableM(res){let html='<table><thead><tr><th>Controlador</th><th>Kp</th><th>Ki</th><th>Kd</th><th>Subida s</th><th>Acomodação s</th><th>Overshoot %</th><th>Erro RPM</th><th>PWM máx %</th><th>PWM médio %</th><th>RMS vib</th><th>Pico vib</th><th>Freq dom Hz</th><th>1X</th><th>2X</th><th>3X</th><th>4X</th><th>5X</th><th>6X</th></tr></thead><tbody>';res.forEach(r=>{let m=r.met;html+=`<tr><td>${r.nome}</td><td>${fmt(r.kp,5)}</td><td>${fmt(r.ki,5)}</td><td>${fmt(r.kd,5)}</td><td>${fmt(m.tr,3)}</td><td>${fmt(m.ts,3)}</td><td>${fmt(m.os,2)}</td><td>${fmt(m.eFinal,2)}</td><td>${fmt(m.pwmMax,2)}</td><td>${fmt(m.pwmMed,2)}</td><td>${fmt(m.vibRMS,5)}</td><td>${fmt(m.vibPico,5)}</td><td>${fmt(m.fDom,2)}</td><td>${fmt(m.h1,6)}</td><td>${fmt(m.h2,6)}</td><td>${fmt(m.h3,6)}</td><td>${fmt(m.h4,6)}</td><td>${fmt(m.h5,6)}</td><td>${fmt(m.h6,6)}</td></tr>`});html+='</tbody></table>';document.getElementById('tabelaMetricas').innerHTML=html}
+  function badges(res,c){const html=`<h2>Resumo da simulação</h2><span class="badge">Fs=${fmt(c.fs,0)} Hz</span><span class="badge">ADC=${fmt(c.bits,0)} bits / ENOB=${fmt(c.enob,1)}</span><span class="badge">AA=${c.aa?'ativo':'desativado'} (${fmt(c.aaCut,0)} Hz)</span><span class="badge">DLPF acc=${fmt(c.dlpfAcc,0)} Hz</span><span class="badge">Controle=${c.operacao}</span><span class="badge">Modo erro=${c.modo}</span>`;document.getElementById('resumoBadges').innerHTML=html}
+  function diagnosis(res,c){let html='';res.forEach(r=>{let m=r.met;let cls='good',title='Resposta adequada',txt='Bom compromisso entre controle e vibração.';let h2h1=m.h1>0?m.h2/m.h1:0,h3h1=m.h1>0?m.h3/m.h1:0;if(m.os>20||m.vibRMS>c.setVib*1.8){cls='bad';title='Resposta crítica';txt='Overshoot ou vibração elevada. Pode haver sintonia agressiva, ressonância ou esforço excessivo.'}else if(m.os>8||m.vibRMS>c.setVib*1.25){cls='warn';title='Atenção';txt='Controle funcional, mas vibração/overshoot moderados. Ajustar Kp, Ki ou Kd.'}let harm=(h2h1>0.5?'2X alto: possível desalinhamento. ':'')+(h3h1>0.35?'3X alto: possível folga/não linearidade. ':'');if(!harm)harm='Harmônicas superiores não dominaram em relação à 1X.';html+=`<div class="diag-card ${cls}"><h3>${r.nome} — ${title}</h3><p>${txt}</p><p>${harm}</p><p><b>Overshoot:</b> ${fmt(m.os,2)}%</p><p><b>RMS vibração:</b> ${fmt(m.vibRMS,5)}</p><p><b>H2/H1:</b> ${fmt(h2h1,3)} | <b>H3/H1:</b> ${fmt(h3h1,3)}</p><p><b>Freq. dominante:</b> ${fmt(m.fDom,2)} Hz</p></div>`});document.getElementById('diagnosticos').innerHTML=html}
+  function atualizarSimulacao(){const c=config();let ctrls=getControllers(c);let res=ctrls.map(ctrl=>simulate(ctrl,c));badges(res,c);plotRPM(res,c);plotPWM(res);plotVib(res);plotFFT(res);tableH(res);tableM(res);diagnosis(res,c)}
+  window.addEventListener('load',atualizarSimulacao);
+</script>
+</body>
+</html>

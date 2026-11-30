@@ -1,0 +1,1497 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <title>PID Digital com DSP, Vibração e Harmônicas</title>
+
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #0e1117;
+      --panel: #111827;
+      --panel2: #0f172a;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --blue: #2563eb;
+      --green: #16a34a;
+      --yellow: #ca8a04;
+      --red: #dc2626;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    header {
+      padding: 30px 34px 18px;
+      background: linear-gradient(135deg, #0f172a, #111827);
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 30px;
+    }
+
+    header p {
+      max-width: 1150px;
+      margin: 10px 0 0;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    main {
+      padding: 24px 34px 42px;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 20px;
+    }
+
+    .panel h2 {
+      margin: 0 0 14px;
+      font-size: 18px;
+    }
+
+    .panel h3 {
+      margin: 20px 0 10px;
+      font-size: 15px;
+      color: #e2e8f0;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    label {
+      color: #cbd5e1;
+      font-size: 13px;
+    }
+
+    input,
+    select {
+      width: 100%;
+      padding: 10px;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      color: var(--text);
+      font-size: 14px;
+    }
+
+    input:focus,
+    select:focus {
+      outline: 1px solid var(--blue);
+    }
+
+    button {
+      width: 100%;
+      padding: 13px 14px;
+      border: none;
+      border-radius: 10px;
+      background: var(--blue);
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+
+    button:hover {
+      filter: brightness(1.1);
+    }
+
+    .pid-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 20px;
+    }
+
+    .pid-card {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+
+    .pid-card h2 {
+      margin: 0 0 6px;
+      font-size: 18px;
+    }
+
+    .pid-card p {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .charts-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+    }
+
+    .chart-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      overflow-x: auto;
+    }
+
+    .chart-card h2 {
+      margin: 0 0 12px;
+      font-size: 18px;
+    }
+
+    .chart {
+      width: 100%;
+      height: 430px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--border);
+      overflow: hidden;
+      border-radius: 14px;
+      background: var(--panel);
+    }
+
+    th,
+    td {
+      padding: 11px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      font-size: 13px;
+      vertical-align: top;
+    }
+
+    th {
+      background: #0f172a;
+      color: #e2e8f0;
+    }
+
+    td {
+      color: #f8fafc;
+    }
+
+    tr:last-child td {
+      border-bottom: none;
+    }
+
+    .diagnostics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 20px;
+    }
+
+    .diag-card {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+
+    .diag-card h3 {
+      margin: 0 0 8px;
+      font-size: 16px;
+    }
+
+    .diag-card p {
+      color: var(--muted);
+      line-height: 1.45;
+      margin: 6px 0;
+      font-size: 14px;
+    }
+
+    .good {
+      border-color: var(--green);
+    }
+
+    .warn {
+      border-color: var(--yellow);
+    }
+
+    .bad {
+      border-color: var(--red);
+    }
+
+    .formula {
+      margin-top: 20px;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      color: #cbd5e1;
+      line-height: 1.65;
+    }
+
+    code {
+      color: #f8fafc;
+    }
+
+    .small {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    @media (max-width: 1150px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+
+      .pid-grid,
+      .diagnostics {
+        grid-template-columns: 1fr;
+      }
+
+      main {
+        padding: 18px;
+      }
+
+      header {
+        padding: 24px 18px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <header>
+    <h1>PID Digital com DSP, Vibração e Harmônicas</h1>
+    <p>
+      Simulação avançada de três controladores PID aplicados a um motor elétrico.
+      O sistema permite controlar velocidade, vibração RMS ou uma estratégia híbrida.
+      A vibração é analisada no domínio do tempo, no domínio da frequência e por harmônicas
+      de rotação de 1X até 6X.
+    </p>
+  </header>
+
+  <main>
+    <div class="layout">
+      <aside>
+        <section class="panel">
+          <h2>Modo de Controle</h2>
+
+          <div class="field">
+            <label>Estratégia de controle</label>
+            <select id="modoControle">
+              <option value="rpm">Controle de velocidade RPM</option>
+              <option value="vibracao">Controle de vibração RMS</option>
+              <option value="hibrido" selected>Controle híbrido RPM + vibração</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label>Setpoint de velocidade (RPM)</label>
+            <input id="setpointRPM" type="number" value="1800" step="100">
+          </div>
+
+          <div class="field">
+            <label>Referência de vibração RMS (g)</label>
+            <input id="setpointVib" type="number" value="0.055" step="0.005">
+          </div>
+
+          <div class="field">
+            <label>Peso da penalização de vibração no modo híbrido</label>
+            <input id="pesoVibracao" type="number" value="1.2" step="0.1">
+          </div>
+
+          <div class="field">
+            <label>Escala do erro de vibração</label>
+            <input id="escalaVibracao" type="number" value="1000" step="100">
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Motor e Aquisição</h2>
+
+          <div class="field">
+            <label>Tempo de simulação (s)</label>
+            <input id="tempoSim" type="number" value="6" step="0.5">
+          </div>
+
+          <div class="field">
+            <label>Frequência de amostragem PID/DSP (Hz)</label>
+            <input id="fs" type="number" value="250" step="50">
+          </div>
+
+          <div class="field">
+            <label>RPM máximo aproximado do motor</label>
+            <input id="rpmMax" type="number" value="3000" step="100">
+          </div>
+
+          <div class="field">
+            <label>Constante de tempo do motor τ (s)</label>
+            <input id="tauMotor" type="number" value="0.45" step="0.05">
+          </div>
+
+          <div class="field">
+            <label>Atraso de atuação (s)</label>
+            <input id="atraso" type="number" value="0.025" step="0.005">
+          </div>
+
+          <div class="field">
+            <label>Limite de aceleração (RPM/s)</label>
+            <input id="limiteAceleracao" type="number" value="6500" step="500">
+          </div>
+
+          <div class="field">
+            <label>Ruído na medição de RPM</label>
+            <input id="ruidoRPM" type="number" value="4" step="0.5">
+          </div>
+
+          <h3>Carga mecânica</h3>
+
+          <div class="field">
+            <label>Carga inicial (%)</label>
+            <input id="cargaInicial" type="number" value="8" step="1">
+          </div>
+
+          <div class="field">
+            <label>Instante do degrau de carga (s)</label>
+            <input id="tempoDegrauCarga" type="number" value="3" step="0.5">
+          </div>
+
+          <div class="field">
+            <label>Carga após degrau (%)</label>
+            <input id="cargaFinal" type="number" value="22" step="1">
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Modelo de Vibração</h2>
+
+          <div class="field">
+            <label>Vibração base (g)</label>
+            <input id="vibBase" type="number" value="0.012" step="0.001">
+          </div>
+
+          <div class="field">
+            <label>Desbalanceamento equivalente</label>
+            <input id="desbalanceamento" type="number" value="0.045" step="0.005">
+          </div>
+
+          <div class="field">
+            <label>RPM de ressonância</label>
+            <input id="rpmRessonancia" type="number" value="1850" step="50">
+          </div>
+
+          <div class="field">
+            <label>Largura da ressonância (RPM)</label>
+            <input id="larguraRessonancia" type="number" value="220" step="20">
+          </div>
+
+          <div class="field">
+            <label>Ganho da ressonância (g)</label>
+            <input id="ganhoRessonancia" type="number" value="0.12" step="0.01">
+          </div>
+
+          <div class="field">
+            <label>Ruído mecânico da vibração (g)</label>
+            <input id="ruidoVib" type="number" value="0.006" step="0.001">
+          </div>
+
+          <div class="field">
+            <label>Corte do filtro digital passa-baixa (Hz)</label>
+            <input id="fcFiltro" type="number" value="90" step="5">
+          </div>
+
+          <div class="small">
+            O sinal possui componentes 1X, 2X, 3X, impactos e aumento de amplitude próximo
+            da região de ressonância. A tabela final extrai as harmônicas 1X até 6X.
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Executar</h2>
+          <button onclick="atualizarSimulacao()">Atualizar Simulação</button>
+        </section>
+      </aside>
+
+      <section>
+        <div class="pid-grid">
+          <div class="pid-card">
+            <h2>PID 1</h2>
+            <p>Mais agressivo. Tende a responder rápido, mas pode aumentar overshoot e vibração.</p>
+
+            <div class="field">
+              <label>Kp PID 1</label>
+              <input id="kp1" type="number" value="0.008" step="0.001">
+            </div>
+
+            <div class="field">
+              <label>Ki PID 1</label>
+              <input id="ki1" type="number" value="0.020" step="0.001">
+            </div>
+
+            <div class="field">
+              <label>Kd PID 1</label>
+              <input id="kd1" type="number" value="0.0005" step="0.0001">
+            </div>
+          </div>
+
+          <div class="pid-card">
+            <h2>PID 2</h2>
+            <p>Intermediário. Normalmente apresenta melhor compromisso entre resposta e estabilidade.</p>
+
+            <div class="field">
+              <label>Kp PID 2</label>
+              <input id="kp2" type="number" value="0.005" step="0.001">
+            </div>
+
+            <div class="field">
+              <label>Ki PID 2</label>
+              <input id="ki2" type="number" value="0.010" step="0.001">
+            </div>
+
+            <div class="field">
+              <label>Kd PID 2</label>
+              <input id="kd2" type="number" value="0.001" step="0.0001">
+            </div>
+          </div>
+
+          <div class="pid-card">
+            <h2>PID 3</h2>
+            <p>Mais conservador. Tende a ser mais lento, mas pode gerar menor vibração.</p>
+
+            <div class="field">
+              <label>Kp PID 3</label>
+              <input id="kp3" type="number" value="0.003" step="0.001">
+            </div>
+
+            <div class="field">
+              <label>Ki PID 3</label>
+              <input id="ki3" type="number" value="0.006" step="0.001">
+            </div>
+
+            <div class="field">
+              <label>Kd PID 3</label>
+              <input id="kd3" type="number" value="0.002" step="0.0001">
+            </div>
+          </div>
+        </div>
+
+        <div class="charts-grid">
+          <div class="chart-card">
+            <h2>Resposta de Velocidade</h2>
+            <div id="graficoRPM" class="chart"></div>
+          </div>
+
+          <div class="chart-card">
+            <h2>Sinal de Controle PWM</h2>
+            <div id="graficoPWM" class="chart"></div>
+          </div>
+
+          <div class="chart-card">
+            <h2>Erro Usado pelo Controlador</h2>
+            <div id="graficoErro" class="chart"></div>
+          </div>
+
+          <div class="chart-card">
+            <h2>Vibração Filtrada no Tempo</h2>
+            <div id="graficoVibracao" class="chart"></div>
+          </div>
+
+          <div class="chart-card">
+            <h2>FFT da Vibração com Harmônicas 1X até 6X</h2>
+            <div id="graficoFFT" class="chart"></div>
+          </div>
+
+          <div class="chart-card">
+            <h2>Harmônicas da Vibração — 1ª até 6ª Ordem</h2>
+            <div id="tabelaHarmonicas"></div>
+          </div>
+
+          <div class="chart-card">
+            <h2>Tabela Comparativa dos Controladores</h2>
+            <div id="tabela"></div>
+          </div>
+
+          <div class="diagnostics" id="diagnosticos"></div>
+
+          <div class="formula">
+            <strong>Modelo do PID digital:</strong><br>
+            <code>erro[k] = referência[k] - medição[k]</code><br>
+            <code>integral[k] = integral[k-1] + erro[k] · Ts</code><br>
+            <code>derivada[k] = α · derivada[k-1] + (1 - α) · (erro[k] - erro[k-1]) / Ts</code><br>
+            <code>u[k] = Kp · erro[k] + Ki · integral[k] + Kd · derivada[k]</code><br><br>
+
+            <strong>Análise de harmônicas:</strong><br>
+            <code>f_rot = RPM médio / 60</code><br>
+            <code>1X = f_rot</code><br>
+            <code>2X = 2 · f_rot</code><br>
+            <code>3X = 3 · f_rot</code><br>
+            <code>...</code><br>
+            <code>6X = 6 · f_rot</code>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    function valor(id) {
+      return parseFloat(document.getElementById(id).value);
+    }
+
+    function texto(id) {
+      return document.getElementById(id).value;
+    }
+
+    function clamp(x, min, max) {
+      return Math.min(Math.max(x, min), max);
+    }
+
+    function mulberry32(seed) {
+      return function () {
+        let t = seed += 0x6D2B79F5;
+        t = Math.imul(t ^ t >>> 15, t | 1);
+        t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+      };
+    }
+
+    function randn(rng) {
+      let u = 0;
+      let v = 0;
+
+      while (u === 0) u = rng();
+      while (v === 0) v = rng();
+
+      return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+    }
+
+    function media(vetor) {
+      if (!vetor.length) return 0;
+
+      let soma = 0;
+
+      for (const x of vetor) {
+        soma += x;
+      }
+
+      return soma / vetor.length;
+    }
+
+    function mediaQuadratica(vetor) {
+      if (!vetor.length) return 0;
+
+      let soma = 0;
+
+      for (const x of vetor) {
+        soma += x * x;
+      }
+
+      return Math.sqrt(soma / vetor.length);
+    }
+
+    function maxAbs(vetor) {
+      let m = 0;
+
+      for (const x of vetor) {
+        const a = Math.abs(x);
+        if (a > m) m = a;
+      }
+
+      return m;
+    }
+
+    function proximaPotenciaDeDois(n) {
+      let p = 1;
+
+      while (p < n) {
+        p *= 2;
+      }
+
+      return p;
+    }
+
+    function fftRadix2(realEntrada, imagEntrada) {
+      const n = realEntrada.length;
+      const real = realEntrada.slice();
+      const imag = imagEntrada.slice();
+
+      let j = 0;
+
+      for (let i = 1; i < n; i++) {
+        let bit = n >> 1;
+
+        while (j & bit) {
+          j ^= bit;
+          bit >>= 1;
+        }
+
+        j ^= bit;
+
+        if (i < j) {
+          [real[i], real[j]] = [real[j], real[i]];
+          [imag[i], imag[j]] = [imag[j], imag[i]];
+        }
+      }
+
+      for (let len = 2; len <= n; len <<= 1) {
+        const ang = -2 * Math.PI / len;
+        const wlenR = Math.cos(ang);
+        const wlenI = Math.sin(ang);
+
+        for (let i = 0; i < n; i += len) {
+          let wr = 1;
+          let wi = 0;
+
+          for (let k = 0; k < len / 2; k++) {
+            const uR = real[i + k];
+            const uI = imag[i + k];
+
+            const vR = real[i + k + len / 2] * wr - imag[i + k + len / 2] * wi;
+            const vI = real[i + k + len / 2] * wi + imag[i + k + len / 2] * wr;
+
+            real[i + k] = uR + vR;
+            imag[i + k] = uI + vI;
+
+            real[i + k + len / 2] = uR - vR;
+            imag[i + k + len / 2] = uI - vI;
+
+            const nextWr = wr * wlenR - wi * wlenI;
+            const nextWi = wr * wlenI + wi * wlenR;
+
+            wr = nextWr;
+            wi = nextWi;
+          }
+        }
+      }
+
+      return { real, imag };
+    }
+
+    function calcularFFT(sinal, fs) {
+      const nOriginal = sinal.length;
+
+      if (nOriginal < 8) {
+        return {
+          freq: [],
+          mag: [],
+          dominante: 0,
+          magDominante: 0
+        };
+      }
+
+      const n = proximaPotenciaDeDois(nOriginal);
+      const mediaSinal = media(sinal);
+
+      const real = new Array(n).fill(0);
+      const imag = new Array(n).fill(0);
+
+      for (let i = 0; i < nOriginal; i++) {
+        const janela = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (nOriginal - 1));
+        real[i] = (sinal[i] - mediaSinal) * janela;
+      }
+
+      const resultado = fftRadix2(real, imag);
+
+      const freq = [];
+      const mag = [];
+
+      let dominante = 0;
+      let magDominante = 0;
+
+      for (let k = 1; k < n / 2; k++) {
+        const f = k * fs / n;
+
+        const m = (2 / nOriginal) * Math.sqrt(
+          resultado.real[k] * resultado.real[k] +
+          resultado.imag[k] * resultado.imag[k]
+        );
+
+        freq.push(f);
+        mag.push(m);
+
+        if (f > 1 && m > magDominante) {
+          dominante = f;
+          magDominante = m;
+        }
+      }
+
+      return {
+        freq,
+        mag,
+        dominante,
+        magDominante
+      };
+    }
+
+    function coletarConfig() {
+      return {
+        modo: texto("modoControle"),
+
+        setpointRPM: valor("setpointRPM"),
+        setpointVib: valor("setpointVib"),
+        pesoVibracao: valor("pesoVibracao"),
+        escalaVibracao: valor("escalaVibracao"),
+
+        tempoSim: valor("tempoSim"),
+        fs: valor("fs"),
+        rpmMax: valor("rpmMax"),
+        tauMotor: valor("tauMotor"),
+        atraso: valor("atraso"),
+        limiteAceleracao: valor("limiteAceleracao"),
+        ruidoRPM: valor("ruidoRPM"),
+
+        cargaInicial: valor("cargaInicial"),
+        tempoDegrauCarga: valor("tempoDegrauCarga"),
+        cargaFinal: valor("cargaFinal"),
+
+        vibBase: valor("vibBase"),
+        desbalanceamento: valor("desbalanceamento"),
+        rpmRessonancia: valor("rpmRessonancia"),
+        larguraRessonancia: valor("larguraRessonancia"),
+        ganhoRessonancia: valor("ganhoRessonancia"),
+        ruidoVib: valor("ruidoVib"),
+        fcFiltro: valor("fcFiltro")
+      };
+    }
+
+    function simularControlador(nome, kp, ki, kd, config, seed) {
+      const rng = mulberry32(seed);
+
+      const modo = config.modo;
+      const fs = config.fs;
+      const Ts = 1 / fs;
+      const n = Math.floor(config.tempoSim * fs);
+
+      const t = [];
+      const rpm = [];
+      const rpmMedido = [];
+      const pwm = [];
+      const erroControle = [];
+      const vibracaoBruta = [];
+      const vibracaoFiltrada = [];
+      const vibRMSVetor = [];
+      const cargaVetor = [];
+
+      let y = 0;
+      let integral = 0;
+      let erroAnterior = 0;
+      let derivadaFiltrada = 0;
+      let vibFiltradaAnterior = 0;
+      let fase = 0;
+
+      const atrasoAmostras = Math.max(1, Math.floor(config.atraso / Ts));
+      const bufferPWM = new Array(atrasoAmostras).fill(0);
+
+      const janelaRMS = [];
+      const tamanhoJanelaRMS = Math.max(5, Math.floor(0.25 * fs));
+
+      const alphaDerivativo = 0.85;
+
+      const fc = clamp(config.fcFiltro, 1, fs / 2 - 1);
+      const alphaFiltro = Math.exp(-2 * Math.PI * fc * Ts);
+
+      const pwmFeedforward = clamp(config.setpointRPM / config.rpmMax, 0, 1);
+
+      for (let k = 0; k < n; k++) {
+        const tempo = k * Ts;
+
+        const cargaAtualPct = tempo >= config.tempoDegrauCarga
+          ? config.cargaFinal
+          : config.cargaInicial;
+
+        const cargaRPM = config.rpmMax * (cargaAtualPct / 100);
+
+        const rpmComRuido = y + randn(rng) * config.ruidoRPM;
+
+        const freqRot = Math.max(y, 0) / 60;
+        fase += 2 * Math.PI * freqRot * Ts;
+
+        const fatorVel = clamp(y / config.rpmMax, 0, 1.5);
+
+        const gaussRessonancia = Math.exp(
+          -0.5 * Math.pow((y - config.rpmRessonancia) / config.larguraRessonancia, 2)
+        );
+
+        const amplitudeVib =
+          config.vibBase +
+          config.desbalanceamento * fatorVel * fatorVel +
+          config.ganhoRessonancia * gaussRessonancia;
+
+        const componente1X = amplitudeVib * Math.sin(fase);
+        const componente2X = 0.45 * amplitudeVib * Math.sin(2 * fase + 0.35);
+        const componente3X = 0.22 * amplitudeVib * Math.sin(3 * fase + 0.7);
+        const componente4X = 0.11 * amplitudeVib * Math.sin(4 * fase + 1.1);
+        const componente5X = 0.07 * amplitudeVib * Math.sin(5 * fase + 1.5);
+        const componente6X = 0.05 * amplitudeVib * Math.sin(6 * fase + 2.0);
+
+        const impactos = 0.22 * amplitudeVib * Math.pow(Math.max(0, Math.sin(5 * fase)), 10);
+        const ruidoMecanico = randn(rng) * config.ruidoVib;
+
+        const vib =
+          componente1X +
+          componente2X +
+          componente3X +
+          componente4X +
+          componente5X +
+          componente6X +
+          impactos +
+          ruidoMecanico;
+
+        const vibFilt =
+          alphaFiltro * vibFiltradaAnterior +
+          (1 - alphaFiltro) * vib;
+
+        vibFiltradaAnterior = vibFilt;
+
+        janelaRMS.push(vibFilt);
+
+        if (janelaRMS.length > tamanhoJanelaRMS) {
+          janelaRMS.shift();
+        }
+
+        const vibRMS = mediaQuadratica(janelaRMS);
+
+        let erro;
+
+        if (modo === "rpm") {
+          erro = config.setpointRPM - rpmComRuido;
+        } else if (modo === "vibracao") {
+          erro = (config.setpointVib - vibRMS) * config.escalaVibracao;
+        } else {
+          const erroRPM = config.setpointRPM - rpmComRuido;
+          const excessoVibracao = Math.max(0, vibRMS - config.setpointVib);
+          const penalizacao = config.pesoVibracao * excessoVibracao * config.escalaVibracao;
+          erro = erroRPM - penalizacao;
+        }
+
+        integral += erro * Ts;
+        integral = clamp(integral, -5000, 5000);
+
+        const derivadaCrua = (erro - erroAnterior) / Ts;
+
+        derivadaFiltrada =
+          alphaDerivativo * derivadaFiltrada +
+          (1 - alphaDerivativo) * derivadaCrua;
+
+        let controle;
+
+        if (modo === "vibracao") {
+          controle =
+            pwmFeedforward +
+            kp * erro +
+            ki * integral +
+            kd * derivadaFiltrada;
+        } else {
+          controle =
+            kp * erro +
+            ki * integral +
+            kd * derivadaFiltrada;
+        }
+
+        const controleSaturado = clamp(controle, 0, 1);
+
+        if (controle !== controleSaturado) {
+          integral -= erro * Ts * 0.35;
+        }
+
+        bufferPWM.push(controleSaturado);
+        const pwmAplicado = bufferPWM.shift();
+
+        const ySemLimite =
+          y + Ts * ((config.rpmMax * pwmAplicado - y - cargaRPM) / config.tauMotor);
+
+        const deltaMax = config.limiteAceleracao * Ts;
+        const delta = clamp(ySemLimite - y, -deltaMax, deltaMax);
+
+        y = Math.max(0, y + delta);
+
+        t.push(tempo);
+        rpm.push(y);
+        rpmMedido.push(rpmComRuido);
+        pwm.push(controleSaturado);
+        erroControle.push(erro);
+        vibracaoBruta.push(vib);
+        vibracaoFiltrada.push(vibFilt);
+        vibRMSVetor.push(vibRMS);
+        cargaVetor.push(cargaAtualPct);
+
+        erroAnterior = erro;
+      }
+
+      const fft = calcularFFT(vibracaoFiltrada, fs);
+      const harmonicas = calcularHarmonicasPorOrdem(rpm, fft, 6);
+      const metricas = calcularMetricas(t, rpm, pwm, erroControle, vibracaoFiltrada, vibRMSVetor, config, fft, harmonicas);
+
+      return {
+        nome,
+        kp,
+        ki,
+        kd,
+        t,
+        rpm,
+        rpmMedido,
+        pwm,
+        erroControle,
+        vibracaoBruta,
+        vibracaoFiltrada,
+        vibRMSVetor,
+        cargaVetor,
+        fft,
+        harmonicas,
+        metricas
+      };
+    }
+
+    function calcularHarmonicasPorOrdem(rpm, fft, maxOrdem = 6) {
+      const freq = fft.freq;
+      const mag = fft.mag;
+
+      if (!rpm.length || !freq.length || !mag.length) {
+        return [];
+      }
+
+      const inicioRegime = Math.floor(rpm.length * 0.5);
+      const rpmMedio = media(rpm.slice(inicioRegime));
+      const fRot = rpmMedio / 60.0;
+
+      const harmonicas = [];
+
+      for (let ordem = 1; ordem <= maxOrdem; ordem++) {
+        const freqTeorica = ordem * fRot;
+
+        let indiceMaisProximo = 0;
+        let menorErro = Infinity;
+
+        for (let i = 0; i < freq.length; i++) {
+          const erroFreq = Math.abs(freq[i] - freqTeorica);
+
+          if (erroFreq < menorErro) {
+            menorErro = erroFreq;
+            indiceMaisProximo = i;
+          }
+        }
+
+        const freqEncontrada = freq[indiceMaisProximo];
+        const magnitude = mag[indiceMaisProximo];
+
+        harmonicas.push({
+          ordem,
+          label: `${ordem}X`,
+          rpmMedio,
+          fRot,
+          freqTeorica,
+          freqEncontrada,
+          magnitude,
+          erroFrequencia: menorErro
+        });
+      }
+
+      return harmonicas;
+    }
+
+    function calcularMetricas(t, rpm, pwm, erro, vibracao, vibRMSVetor, config, fft, harmonicas) {
+      const n = rpm.length;
+
+      const rpmFinal = rpm[n - 1];
+      const rpmMaximo = Math.max(...rpm);
+      const rpmSet = config.setpointRPM;
+
+      const overshoot = rpmSet > 0
+        ? Math.max(0, ((rpmMaximo - rpmSet) / rpmSet) * 100)
+        : 0;
+
+      const erroFinalRPM = rpmSet - rpmFinal;
+
+      const rpm10 = 0.1 * rpmSet;
+      const rpm90 = 0.9 * rpmSet;
+
+      let t10 = null;
+      let t90 = null;
+
+      for (let i = 0; i < n; i++) {
+        if (t10 === null && rpm[i] >= rpm10) t10 = t[i];
+        if (t90 === null && rpm[i] >= rpm90) t90 = t[i];
+      }
+
+      const tempoSubida = t10 !== null && t90 !== null
+        ? t90 - t10
+        : NaN;
+
+      const faixa = 0.02 * rpmSet;
+      let tempoAcomodacao = NaN;
+
+      for (let i = 0; i < n; i++) {
+        let ok = true;
+
+        for (let j = i; j < n; j++) {
+          if (Math.abs(rpm[j] - rpmSet) > faixa) {
+            ok = false;
+            break;
+          }
+        }
+
+        if (ok) {
+          tempoAcomodacao = t[i];
+          break;
+        }
+      }
+
+      let energiaControle = 0;
+
+      for (let i = 0; i < pwm.length; i++) {
+        energiaControle += pwm[i] * pwm[i] * (1 / config.fs);
+      }
+
+      const vibRMSGlobal = mediaQuadratica(vibracao);
+      const vibPico = maxAbs(vibracao);
+      const vibRMSFinal = vibRMSVetor[vibRMSVetor.length - 1];
+
+      let somaHarmonicas = 0;
+
+      for (const h of harmonicas) {
+        somaHarmonicas += h.magnitude;
+      }
+
+      const h1 = harmonicas.length > 0 ? harmonicas[0].magnitude : 0;
+      const h2 = harmonicas.length > 1 ? harmonicas[1].magnitude : 0;
+      const h3 = harmonicas.length > 2 ? harmonicas[2].magnitude : 0;
+
+      return {
+        rpmFinal,
+        rpmMaximo,
+        overshoot,
+        erroFinalRPM,
+        tempoSubida,
+        tempoAcomodacao,
+        pwmMaximo: Math.max(...pwm) * 100,
+        pwmMedio: media(pwm) * 100,
+        energiaControle,
+        vibRMSGlobal,
+        vibPico,
+        vibRMSFinal,
+        freqDominante: fft.dominante,
+        magDominante: fft.magDominante,
+        somaHarmonicas,
+        h1,
+        h2,
+        h3
+      };
+    }
+
+    function formatar(x, casas = 3) {
+      if (Number.isNaN(x) || x === null || x === undefined) {
+        return "—";
+      }
+
+      return Number(x).toFixed(casas);
+    }
+
+    function atualizarSimulacao() {
+      const config = coletarConfig();
+
+      const controladores = [
+        {
+          nome: "PID 1",
+          kp: valor("kp1"),
+          ki: valor("ki1"),
+          kd: valor("kd1"),
+          seed: 101
+        },
+        {
+          nome: "PID 2",
+          kp: valor("kp2"),
+          ki: valor("ki2"),
+          kd: valor("kd2"),
+          seed: 202
+        },
+        {
+          nome: "PID 3",
+          kp: valor("kp3"),
+          ki: valor("ki3"),
+          kd: valor("kd3"),
+          seed: 303
+        }
+      ];
+
+      const resultados = controladores.map(c =>
+        simularControlador(c.nome, c.kp, c.ki, c.kd, config, c.seed)
+      );
+
+      plotarRPM(resultados, config);
+      plotarPWM(resultados);
+      plotarErro(resultados);
+      plotarVibracao(resultados);
+      plotarFFT(resultados);
+      criarTabelaHarmonicas(resultados);
+      criarTabelaComparativa(resultados);
+      criarDiagnosticos(resultados, config);
+    }
+
+    function layoutPlotly(titulo, eixoX, eixoY) {
+      return {
+        paper_bgcolor: "#111827",
+        plot_bgcolor: "#111827",
+        font: {
+          color: "#f8fafc"
+        },
+        title: titulo,
+        xaxis: {
+          title: eixoX,
+          gridcolor: "#334155"
+        },
+        yaxis: {
+          title: eixoY,
+          gridcolor: "#334155"
+        },
+        legend: {
+          orientation: "h"
+        },
+        margin: {
+          t: 55,
+          l: 65,
+          r: 25,
+          b: 55
+        }
+      };
+    }
+
+    function plotarRPM(resultados, config) {
+      const traces = [];
+
+      traces.push({
+        x: resultados[0].t,
+        y: resultados[0].t.map(() => config.setpointRPM),
+        type: "scatter",
+        mode: "lines",
+        name: "Referência RPM",
+        line: {
+          dash: "dash"
+        }
+      });
+
+      resultados.forEach(r => {
+        traces.push({
+          x: r.t,
+          y: r.rpm,
+          type: "scatter",
+          mode: "lines",
+          name: r.nome
+        });
+      });
+
+      Plotly.newPlot(
+        "graficoRPM",
+        traces,
+        layoutPlotly("Resposta de velocidade do motor", "Tempo (s)", "RPM"),
+        { responsive: true }
+      );
+    }
+
+    function plotarPWM(resultados) {
+      const traces = resultados.map(r => ({
+        x: r.t,
+        y: r.pwm.map(v => v * 100),
+        type: "scatter",
+        mode: "lines",
+        name: r.nome
+      }));
+
+      Plotly.newPlot(
+        "graficoPWM",
+        traces,
+        layoutPlotly("PWM aplicado ao motor", "Tempo (s)", "PWM (%)"),
+        { responsive: true }
+      );
+    }
+
+    function plotarErro(resultados) {
+      const traces = resultados.map(r => ({
+        x: r.t,
+        y: r.erroControle,
+        type: "scatter",
+        mode: "lines",
+        name: r.nome
+      }));
+
+      Plotly.newPlot(
+        "graficoErro",
+        traces,
+        layoutPlotly("Erro processado pelo PID", "Tempo (s)", "Erro equivalente"),
+        { responsive: true }
+      );
+    }
+
+    function plotarVibracao(resultados) {
+      const traces = resultados.map(r => ({
+        x: r.t,
+        y: r.vibracaoFiltrada,
+        type: "scatter",
+        mode: "lines",
+        name: r.nome
+      }));
+
+      Plotly.newPlot(
+        "graficoVibracao",
+        traces,
+        layoutPlotly("Vibração filtrada no tempo", "Tempo (s)", "Aceleração (g)"),
+        { responsive: true }
+      );
+    }
+
+    function plotarFFT(resultados) {
+      const traces = [];
+
+      resultados.forEach(r => {
+        traces.push({
+          x: r.fft.freq,
+          y: r.fft.mag,
+          type: "scatter",
+          mode: "lines",
+          name: `FFT ${r.nome}`
+        });
+      });
+
+      resultados.forEach(r => {
+        traces.push({
+          x: r.harmonicas.map(h => h.freqEncontrada),
+          y: r.harmonicas.map(h => h.magnitude),
+          type: "scatter",
+          mode: "markers+text",
+          name: `Harmônicas ${r.nome}`,
+          text: r.harmonicas.map(h => `${r.nome} ${h.label}`),
+          textposition: "top center",
+          marker: {
+            size: 9
+          }
+        });
+      });
+
+      Plotly.newPlot(
+        "graficoFFT",
+        traces,
+        layoutPlotly("FFT da vibração com marcação de 1X até 6X", "Frequência (Hz)", "Magnitude"),
+        { responsive: true }
+      );
+    }
+
+    function interpretacaoHarmonica(ordem) {
+      if (ordem === 1) {
+        return "1X: rotação fundamental; relacionada à velocidade do eixo e possível desbalanceamento.";
+      }
+
+      if (ordem === 2) {
+        return "2X: pode indicar desalinhamento, assimetria ou componente mecânica periódica.";
+      }
+
+      if (ordem === 3) {
+        return "3X: pode indicar folga, não linearidade ou excitação mecânica adicional.";
+      }
+
+      if (ordem >= 4 && ordem <= 6) {
+        return "Ordem superior: pode indicar folga, impacto, ressonância ou distorção mecânica.";
+      }
+
+      return "Ordem de vibração associada à rotação.";
+    }
+
+    function criarTabelaHarmonicas(resultados) {
+      let html = `
+        <table>
+          <thead>
+            <tr>
+              <th>Controlador</th>
+              <th>Harmônica</th>
+              <th>RPM médio</th>
+              <th>f_rot (Hz)</th>
+              <th>Frequência teórica (Hz)</th>
+              <th>Frequência encontrada na FFT (Hz)</th>
+              <th>Magnitude</th>
+              <th>Erro freq. (Hz)</th>
+              <th>Interpretação</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      resultados.forEach(r => {
+        r.harmonicas.forEach(h => {
+          html += `
+            <tr>
+              <td>${r.nome}</td>
+              <td>${h.label}</td>
+              <td>${formatar(h.rpmMedio, 2)}</td>
+              <td>${formatar(h.fRot, 3)}</td>
+              <td>${formatar(h.freqTeorica, 3)}</td>
+              <td>${formatar(h.freqEncontrada, 3)}</td>
+              <td>${formatar(h.magnitude, 6)}</td>
+              <td>${formatar(h.erroFrequencia, 3)}</td>
+              <td>${interpretacaoHarmonica(h.ordem)}</td>
+            </tr>
+          `;
+        });
+      });
+
+      html += `
+          </tbody>
+        </table>
+      `;
+
+      document.getElementById("tabelaHarmonicas").innerHTML = html;
+    }
+
+    function criarTabelaComparativa(resultados) {
+      let html = `
+        <table>
+          <thead>
+            <tr>
+              <th>Controlador</th>
+              <th>Kp</th>
+              <th>Ki</th>
+              <th>Kd</th>
+              <th>Subida (s)</th>
+              <th>Acomodação 2% (s)</th>
+              <th>Overshoot (%)</th>
+              <th>Erro final RPM</th>
+              <th>PWM máx (%)</th>
+              <th>PWM médio (%)</th>
+              <th>Energia PWM</th>
+              <th>RMS vib. (g)</th>
+              <th>Pico vib. (g)</th>
+              <th>Freq. dominante (Hz)</th>
+              <th>H1 / 1X</th>
+              <th>H2 / 2X</th>
+              <th>H3 / 3X</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      resultados.forEach(r => {
+        const m = r.metricas;
+
+        html += `
+          <tr>
+            <td>${r.nome}</td>
+            <td>${formatar(r.kp, 5)}</td>
+            <td>${formatar(r.ki, 5)}</td>
+            <td>${formatar(r.kd, 5)}</td>
+            <td>${formatar(m.tempoSubida, 3)}</td>
+            <td>${formatar(m.tempoAcomodacao, 3)}</td>
+            <td>${formatar(m.overshoot, 2)}</td>
+            <td>${formatar(m.erroFinalRPM, 2)}</td>
+            <td>${formatar(m.pwmMaximo, 2)}</td>
+            <td>${formatar(m.pwmMedio, 2)}</td>
+            <td>${formatar(m.energiaControle, 4)}</td>
+            <td>${formatar(m.vibRMSGlobal, 5)}</td>
+            <td>${formatar(m.vibPico, 5)}</td>
+            <td>${formatar(m.freqDominante, 2)}</td>
+            <td>${formatar(m.h1, 6)}</td>
+            <td>${formatar(m.h2, 6)}</td>
+            <td>${formatar(m.h3, 6)}</td>
+          </tr>
+        `;
+      });
+
+      html += `
+          </tbody>
+        </table>
+      `;
+
+      document.getElementById("tabela").innerHTML = html;
+    }
+
+    function criarDiagnosticos(resultados, config) {
+      let html = "";
+
+      resultados.forEach(r => {
+        const m = r.metricas;
+
+        let classe = "good";
+        let titulo = "Resposta adequada";
+        let descricao = "";
+
+        const h2h1 = m.h1 > 0 ? m.h2 / m.h1 : 0;
+        const h3h1 = m.h1 > 0 ? m.h3 / m.h1 : 0;
+
+        if (m.overshoot > 20 || m.vibRMSGlobal > config.setpointVib * 1.8) {
+          classe = "bad";
+          titulo = "Resposta crítica";
+          descricao =
+            "O controlador apresentou overshoot elevado ou vibração acima do limite desejado. " +
+            "Pode haver esforço excessivo, passagem por ressonância ou sintonia agressiva.";
+        } else if (m.overshoot > 8 || m.vibRMSGlobal > config.setpointVib * 1.25) {
+          classe = "warn";
+          titulo = "Resposta aceitável com atenção";
+          descricao =
+            "O controlador funcionou, mas apresentou vibração ou overshoot moderado. " +
+            "Pode ser necessário reduzir Kp, ajustar Ki ou aumentar Kd com cuidado.";
+        } else {
+          classe = "good";
+          titulo = "Resposta equilibrada";
+          descricao =
+            "O controlador manteve boa resposta dinâmica e vibração controlada. " +
+            "É uma boa escolha quando o objetivo é estabilidade e menor esforço mecânico.";
+        }
+
+        let analiseHarmonicas = "";
+
+        if (h2h1 > 0.5) {
+          analiseHarmonicas += " A componente 2X está relativamente alta, sugerindo possível desalinhamento ou assimetria.";
+        }
+
+        if (h3h1 > 0.35) {
+          analiseHarmonicas += " A componente 3X está relevante, podendo indicar folga ou não linearidade.";
+        }
+
+        if (!analiseHarmonicas) {
+          analiseHarmonicas = " As harmônicas superiores não dominaram em relação à componente fundamental.";
+        }
+
+        html += `
+          <div class="diag-card ${classe}">
+            <h3>${r.nome} — ${titulo}</h3>
+            <p>${descricao}</p>
+            <p>${analiseHarmonicas}</p>
+            <p><strong>Overshoot:</strong> ${formatar(m.overshoot, 2)}%</p>
+            <p><strong>RMS vibração:</strong> ${formatar(m.vibRMSGlobal, 5)} g</p>
+            <p><strong>Freq. dominante:</strong> ${formatar(m.freqDominante, 2)} Hz</p>
+            <p><strong>H2/H1:</strong> ${formatar(h2h1, 3)}</p>
+            <p><strong>H3/H1:</strong> ${formatar(h3h1, 3)}</p>
+            <p><strong>Erro final:</strong> ${formatar(m.erroFinalRPM, 2)} RPM</p>
+          </div>
+        `;
+      });
+
+      document.getElementById("diagnosticos").innerHTML = html;
+    }
+
+    window.addEventListener("load", atualizarSimulacao);
+  </script>
+</body>
+</html>

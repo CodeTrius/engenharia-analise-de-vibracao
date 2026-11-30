@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DSP MPU-9250 Realista</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.63.1/build/stlite.css" />
+    <style>
+      :root { color-scheme: dark; background: #0e1117; }
+      html, body { margin: 0; min-height: 100%; background: #0e1117; color: #f8fafc; font-family: Inter, Segoe UI, Roboto, Arial, sans-serif; }
+      #root { min-height: 100vh; }
+      .loading, .error { align-items: center; display: flex; flex-direction: column; gap: 12px; justify-content: center; min-height: 100vh; padding: 24px; text-align: center; }
+      .loading strong { color: #4ade80; font-size: 21px; letter-spacing: 0; }
+      .loading span, .error span { color: #94a3b8; font-size: 14px; line-height: 1.5; max-width: 720px; }
+      .error strong { color: #f87171; }
+      code { background: #111827; border: 1px solid #334155; border-radius: 6px; color: #e2e8f0; padding: 2px 6px; }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="loading">
+        <strong>Carregando bancada DSP realista...</strong>
+        <span>Sensor MEMS 9 eixos, ADC, ENOB, anti-aliasing, jitter, perda de amostras, DLPF, envelope e diagnostico.</span>
+      </div>
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/@stlite/mountable@0.63.1/build/stlite.js"></script>
+    <script>
+      const appSource = "import math
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import plotly.subplots as sp
+import streamlit as st
+from scipy.fft import fft, fftfreq
+from scipy.signal import (
+    bessel,
+    butter,
+    cheby1,
+    cheby2,
+    detrend,
+    ellip,
+    filtfilt,
+    freqz,
+    get_window,
+    hilbert,
+    iirnotch,
+    lfilter,
+    spectrogram,
+)
+from scipy.stats import kurtosis, skew
+
+
+EPS = 1e-12
+G0 = 9.80665
+
+
+st.set_page_config(page_title=\"DSP MPU-9250 Realista\", layout=\"wide\")
+
+
+SENSOR_PRESETS = {
+    \"MPU-9250 realista\": {
+        \"bits\": 16,
+        \"acc_ranges\": [2, 4, 8, 16],
+        \"gyro_ranges\": [250, 500, 1000, 2000],
+        \"acc_default\": 16,
+        \"gyro_default\": 250,
+        \"mag_range\": 4800,
+        \"acc_noise_density\": 300e-6,
+        \"gyro_noise_density\": 0.01,
+        \"mag_noise_density\": 0.08,
+        \"acc_bias_xy\": 0.060,
+        \"acc_bias_z\": 0.080,
+        \"gyro_bias\": 5.0,
+        \"mag_bias\": 25.0,
+        \"scale_tol_pct\": 3.0,
+        \"cross_axis_pct\": 2.0,
+        \"nonlinearity_pct\": 0.5,
+        \"acc_dlpf\": [5, 10, 20, 41, 92, 184, 260, 460],
+        \"gyro_dlpf\": [5, 10, 20, 41, 92, 184, 250],
+        \"mag_dlpf\": [5, 10, 20, 50, 100],
+    },
+    \"IMU generica 16-bit\": {
+        \"bits\": 16,
+        \"acc_ranges\": [2, 4, 8, 16],
+        \"gyro_ranges\": [250, 500, 1000, 2000],
+        \"acc_default\": 8,
+        \"gyro_default\": 500,
+        \"mag_range\": 4800,
+        \"acc_noise_density\": 500e-6,
+        \"gyro_noise_density\": 0.02,
+        \"mag_noise_density\": 0.12,
+        \"acc_bias_xy\": 0.100,
+        \"acc_bias_z\": 0.120,
+        \"gyro_bias\": 8.0,
+        \"mag_bias\": 35.0,
+        \"scale_tol_pct\": 5.0,
+        \"cross_axis_pct\": 3.0,
+        \"nonlinearity_pct\": 1.0,
+        \"acc_dlpf\": [10, 25, 50, 100, 200, 400],
+        \"gyro_dlpf\": [10, 25, 50, 100, 200],
+        \"mag_dlpf\": [5, 10, 20, 50, 100],
+    },
+    \"Sensor industrial IEPE + DAQ\": {
+        \"bits\": 24,
+        \"acc_ranges\": [5, 10, 20, 50],
+        \"gyro_ranges\": [250, 500, 1000, 2000],
+        \"acc_default\": 10,
+        \"gyro_default\": 500,
+        \"mag_range\": 4800,
+        \"acc_noise_density\": 30e-6,
+        \"gyro_noise_density\": 0.005,
+        \"mag_noise_density\": 0.05,
+        \"acc_bias_xy\": 0.010,
+        \"acc_bias_z\": 0.010,
+        \"gyro_bias\": 1.0,
+        \"mag_bias\": 10.0,
+        \"scale_tol_pct\": 1.0,
+        \"cross_axis_pct\": 1.0,
+        \"nonlinearity_pct\": 0.2,
+        \"acc_dlpf\": [100, 250, 500, 1000, 2000],
+        \"gyro_dlpf\": [100, 250, 500, 1000],
+        \"mag_dlpf\": [20, 50, 100],
+    },
+}
+
+
+def clamp(value, low, high):
+    return float(np.clip(value, low, high))
+
+
+def rotation_matrix(roll_deg, pitch_deg, yaw_deg):
+    roll = np.deg2rad(roll_deg)
+    pitch = np.deg2rad(pitch_deg)
+    yaw = np.deg2rad(yaw_deg)
+    rx = np.array(
+        [[1, 0, 0], [0, np.cos(roll), -np.sin(roll)], [0, np.sin(roll), np.cos(roll)]]
+    )
+    ry = np.array(
+        [[np.cos(pitch), 0, np.sin(pitch)], [0, 1, 0], [-np.sin(pitch), 0, np.cos(pitch)]]
+    )
+    rz = np.array(
+        [[np.cos(yaw), -np.sin(yaw), 0], [np.sin(yaw), np.cos(yaw), 0], [0, 0, 1]]
+    )
+    return rz @ ry @ rx
+
+
+def design_filter(fs, tipo, familia, ordem, fc1, fc2, q_notch):
+    nyq = fs / 2.0
+    if tipo == \"Nenhum\" or nyq <= 0:
+        return np.array([1.0]), np.array([1.0])
+    try:
+        if tipo == \"Notch\":
+            return iirnotch(w0=clamp(fc1 / nyq, 1e-6, 0.999999), Q=max(float(q_notch), 0.1))
+
+        if tipo in (\"Passa-baixas\", \"Passa-altas\"):
+            wn = clamp(fc1 / nyq, 1e-6, 0.999999)
+            btype = \"low\" if tipo == \"Passa-baixas\" else \"high\"
+        elif tipo in (\"Passa-faixa\", \"Rejeita-faixa\"):
+            f_low = clamp(min(fc1, fc2), 1e-6, nyq * 0.999)
+            f_high = clamp(max(fc1, fc2), 1e-6, nyq * 0.999)
+            if f_low >= f_high:
+                return np.array([1.0]), np.array([1.0])
+            wn = [f_low / nyq, f_high / nyq]
+            btype = \"bandpass\" if tipo == \"Passa-faixa\" else \"bandstop\"
+        else:
+            return np.array([1.0]), np.array([1.0])
+
+        ordem = int(max(1, ordem))
+        if familia == \"Butterworth\":
+            return butter(ordem, wn, btype=btype)
+        if familia == \"Chebyshev I\":
+            return cheby1(ordem, 1, wn, btype=btype)
+        if familia == \"Chebyshev II\":
+            return cheby2(ordem, 40, wn, btype=btype)
+        if familia == \"Eliptico\":
+            return ellip(ordem, 1, 40, wn, btype=btype)
+        if familia == \"Bessel\":
+            return bessel(ordem, wn, btype=btype, norm=\"phase\")
+    except Exception:
+        pass
+    return np.array([1.0]), np.array([1.0])
+
+
+def apply_filter(signal, fs, tipo, familia, ordem, fc1, fc2, q_notch):
+    signal = np.asarray(signal, dtype=float)
+    if len(signal) < 12 or tipo == \"Nenhum\":
+        return signal.copy()
+    b, a = design_filter(fs, tipo, familia, ordem, fc1, fc2, q_notch)
+    if len(b) == 1 and len(a) == 1:
+        return signal.copy()
+    try:
+        return filtfilt(b, a, signal)
+    except Exception:
+        try:
+            return lfilter(b, a, signal)
+        except Exception:
+            return signal.copy()
+
+
+def lowpass(signal, fs, cutoff_hz, ordem=2, familia=\"Butterworth\"):
+    signal = np.asarray(signal, dtype=float)
+    nyq = fs / 2.0
+    if cutoff_hz <= 0 or cutoff_hz >= nyq or len(signal) < 24:
+        return signal.copy()
+    try:
+        if familia == \"Bessel\":
+            b, a = bessel(ordem, cutoff_hz / nyq, btype=\"low\", norm=\"phase\")
+        else:
+            b, a = butter(ordem, cutoff_hz / nyq, btype=\"low\")
+        return filtfilt(b, a, signal)
+    except Exception:
+        return signal.copy()
+
+
+def signed_adc(signal, bits, full_scale, enob_bits, rng):
+    signal = np.asarray(signal, dtype=float)
+    bits = int(bits)
+    full_scale = max(float(full_scale), EPS)
+    lsb = (2.0 * full_scale) / (2**bits)
+    clipped = np.clip(signal, -full_scale, full_scale - lsb)
+    saturation = 100.0 * float(np.mean(signal != clipped))
+    codes = np.round(clipped / lsb)
+    min_code = -(2 ** (bits - 1))
+    max_code = 2 ** (bits - 1) - 1
+    codes = np.clip(codes, min_code, max_code)
+    quantized = codes * lsb
+    if enob_bits < bits:
+        quant_rms = lsb / math.sqrt(12)
+        extra_noise = quant_rms * math.sqrt(max(0.0, 2 ** (2 * (bits - enob_bits)) - 1))
+        quantized = quantized + rng.normal(0, extra_noise, size=quantized.shape)
+    return quantized, codes.astype(int), lsb, saturation
+
+
+def apply_sensor_errors(data_3xn, rng, bias_vec, scale_tol_pct, cross_axis_pct, noise_density, bandwidth, nonlin_pct):
+    data = np.asarray(data_3xn, dtype=float).copy()
+    scale = 1.0 + rng.normal(0, scale_tol_pct / 100.0 / 3.0, size=3)
+    cross = np.eye(3) + rng.normal(0, cross_axis_pct / 100.0 / 3.0, size=(3, 3))
+    np.fill_diagonal(cross, scale)
+    data = cross @ data
+    data += np.asarray(bias_vec, dtype=float).reshape(3, 1)
+    data += (nonlin_pct / 100.0) * (data**3) / np.maximum(np.nanmax(np.abs(data)) ** 2, 1.0)
+    noise_std = abs(noise_density) * math.sqrt(max(float(bandwidth), 1.0))
+    data += rng.normal(0, noise_std, size=data.shape)
+    return data
+
+
+def resample_with_jitter(t_high, signals, fs_out, jitter_us, dropout_pct, rng):
+    t_nom = np.arange(t_high[0], t_high[-1] + EPS, 1.0 / fs_out)
+    if jitter_us > 0:
+        t_real = t_nom + rng.normal(0, jitter_us * 1e-6, size=len(t_nom))
+        t_real = np.clip(t_real, t_high[0], t_high[-1])
+        t_real = np.maximum.accumulate(t_real)
+    else:
+        t_real = t_nom
+
+    output = [np.interp(t_real, t_high, sig) for sig in signals]
+    if dropout_pct > 0 and len(t_nom) > 5:
+        mask = rng.random(len(t_nom)) < (dropout_pct / 100.0)
+        mask[0] = False
+        mask[-1] = False
+        idx = np.arange(len(t_nom))
+        for i, y in enumerate(output):
+            y = y.copy()
+            y[mask] = np.nan
+            good = np.isfinite(y)
+            if np.any(good):
+                y[~good] = np.interp(idx[~good], idx[good], y[good])
+            output[i] = y
+    return t_nom, t_real, output
+
+
+def prepare_fft(signal, fs, window_name, zero_padding, detrend_mode):
+    x = np.asarray(signal, dtype=float).copy()
+    n = len(x)
+    if n < 2:
+        return np.array([]), np.array([]), 0.0
+    if detrend_mode == \"Constante\":
+        x = x - np.mean(x)
+    elif detrend_mode == \"Linear\":
+        x = detrend(x, type=\"linear\")
+    window = get_window(window_name.split(\" \")[0], n)
+    n_pad = max(int(n * zero_padding), n)
+    x_pad = np.pad(x * window, (0, n_pad - n), mode=\"constant\")
+    xf = fftfreq(n_pad, 1 / fs)[: n_pad // 2]
+    gain = np.sum(window) / n if np.sum(window) > 0 else 1.0
+    yf = (2.0 / (n * gain + EPS)) * np.abs(fft(x_pad)[: n_pad // 2])
+    return xf, yf, fs / n_pad
+
+
+def band_energy(xf, yf, f1, f2):
+    idx = (xf >= f1) & (xf < f2)
+    if np.sum(idx) == 0:
+        return 0.0
+    return float(np.sum(yf[idx] ** 2))
+
+
+def harmonic_analysis(xf, yf, f_rot, fs):
+    if len(xf) < 2 or f_rot <= 0:
+        return pd.DataFrame(), [np.nan] * 5, 0.0, 0.0
+    delta = xf[1] - xf[0]
+    tol = max(2.0 * delta, 0.04 * f_rot)
+    mags = []
+    for n in range(1, 6):
+        target = n * f_rot
+        if target >= fs / 2:
+            mags.append(np.nan)
+            continue
+        idx = np.where(np.abs(xf - target) <= tol)[0]
+        mags.append(float(np.max(yf[idx])) if len(idx) else 0.0)
+    mag1 = mags[0] if not np.isnan(mags[0]) else 0.0
+    rel = [(m / (mag1 + EPS) if not np.isnan(m) else np.nan) for m in mags]
+    harmonic_index = float(np.nansum(mags[1:]) / (mag1 + EPS))
+    thd = float(np.sqrt(np.nansum(np.array(mags[1:]) ** 2)) / (mag1 + EPS))
+    df = pd.DataFrame(
+        {
+            \"Harmonica\": [\"1X\", \"2X\", \"3X\", \"4X\", \"5X\"],
+            \"Frequencia Hz\": [round(n * f_rot, 2) for n in range(1, 6)],
+            \"Magnitude\": [None if np.isnan(m) else round(m, 6) for m in mags],
+            \"Relacao 1X\": [None if np.isnan(r) else round(r, 4) for r in rel],
+            \"Nyquist\": [\"Fora\" if n * f_rot >= fs / 2 else \"OK\" for n in range(1, 6)],
+        }
+    )
+    return df, mags, harmonic_index, thd
+
+
+def metrics(x):
+    x = np.asarray(x, dtype=float)
+    if len(x) == 0:
+        return 0, 0, 0, 0, 0
+    rms = float(np.sqrt(np.mean(x**2)))
+    peak = float(np.max(np.abs(x)))
+    crest = peak / (rms + EPS)
+    kurt = float(kurtosis(x, fisher=False)) if len(x) > 3 else 0
+    asym = float(skew(x)) if len(x) > 3 else 0
+    return rms, peak, crest, kurt, asym
+
+
+def automatic_diagnosis(mags, harmonic_index, thd, kurt, crest, channel):
+    if len(mags) < 5 or np.isnan(mags[0]) or mags[0] <= 0:
+        return \"Indefinido\", 0, \"Magnitude 1X insuficiente para comparacao harmonica.\"
+    r2 = 0 if np.isnan(mags[1]) else mags[1] / (mags[0] + EPS)
+    r3 = 0 if np.isnan(mags[2]) else mags[2] / (mags[0] + EPS)
+    r4 = 0 if np.isnan(mags[3]) else mags[3] / (mags[0] + EPS)
+    r5 = 0 if np.isnan(mags[4]) else mags[4] / (mags[0] + EPS)
+    score_unbalance = min(100, 80 * max(0, 1.0 - r2) + 10 * (mags[0] > 0))
+    score_misalignment = min(100, 100 * r2)
+    score_looseness = min(100, 80 * (r2 + r3 + r4 + r5) / 2.0)
+    score_bearing = min(100, 12 * crest + 10 * max(0, kurt - 3.0))
+    scores = {
+        \"Desbalanceamento provavel\": score_unbalance,
+        \"Desalinhamento provavel\": score_misalignment,
+        \"Folga mecanica provavel\": score_looseness,
+        \"Falha impulsiva/rolamento provavel\": score_bearing,
+    }
+    fault = max(scores, key=scores.get)
+    severity = int(np.clip(scores[fault], 0, 100))
+    reason = (
+        f\"Canal: {channel}. 2X/1X={r2:.2f}, 3X/1X={r3:.2f}, \"
+        f\"4X/1X={r4:.2f}, 5X/1X={r5:.2f}. THD={thd:.2f}, \"
+        f\"indice harmonico={harmonic_index:.2f}, curtose={kurt:.2f}, fator de crista={crest:.2f}.\"
+    )
+    return fault, severity, reason
+
+
+def generate_physical_signals(t, fs_high, condition, f_rot, vibration_gain, fault_severity, hf_interference_g):
+    \"\"\"
+    Modelo separado:
+    - vibration_gain: escala global da vibração mecânica.
+    - fault_severity: altera especificamente a assinatura da falha.
+    Assim, aumentar a amplitude global não deve \"apagar\" as harmônicas por alterar a relação 2X/1X, 3X/1X etc.
+    \"\"\"
+    w = 2 * np.pi * f_rot * t
+    sev = max(float(fault_severity), 0.0)
+
+    # Vibração residual presente mesmo em máquina saudável
+    base_x = 0.025 * np.sin(w)
+    base_y = 0.020 * np.cos(w)
+    base_z = 0.012 * np.sin(w + 0.2)
+
+    fault_x = np.zeros_like(t)
+    fault_y = np.zeros_like(t)
+    fault_z = np.zeros_like(t)
+
+    if condition == \"Maquina saudavel\":
+        # Pequenas componentes residuais, sem crescimento com severidade
+        fault_x += 0.006 * np.sin(2 * w)
+        fault_y += 0.004 * np.cos(2 * w)
+
+    elif condition == \"Desbalanceamento\":
+        # Desbalanceamento: componente 1X dominante
+        fault_x += sev * 0.42 * np.sin(w)
+        fault_y += sev * 0.40 * np.cos(w)
+        fault_z += sev * 0.045 * np.sin(w)
+
+    elif condition == \"Desalinhamento\":
+        # Desalinhamento: crescimento explícito da 2X
+        fault_x += 0.08 * np.sin(w) + sev * 0.35 * np.sin(2 * w)
+        fault_y += 0.07 * np.cos(w) + sev * 0.28 * np.cos(2 * w)
+        fault_z += sev * 0.25 * np.sin(2 * w)
+
+    elif condition == \"Folga mecanica\":
+        # Folga: crescimento de múltiplas harmônicas
+        fault_x += sev * sum((0.20 / h) * np.sin(h * w + 0.1 * h) for h in range(1, 6))
+        fault_y += sev * sum((0.18 / h) * np.cos(h * w) for h in range(1, 6))
+        fault_z += sev * 0.50 * fault_x + 0.04 * np.sin(0.5 * w)
+
+    else:
+        # Rolamento: impactos modulando uma ressonância estrutural
+        impacts = np.maximum(0, np.sin(6 * w)) ** 18
+        resonance = min(0.22 * fs_high, 1200.0)
+        bearing_fault = sev * 0.35 * impacts * np.sin(2 * np.pi * resonance * t)
+        fault_x += 0.03 * np.sin(w) + bearing_fault
+        fault_y += 0.025 * np.cos(w) + 0.6 * bearing_fault
+        fault_z += 0.015 * np.sin(w) + 0.8 * bearing_fault
+
+    hf = hf_interference_g * np.sin(2 * np.pi * (0.42 * fs_high) * t + 0.5)
+
+    # Ganho global: escala o sinal mecânico inteiro sem mudar a \"receita\" espectral da falha.
+    acc = vibration_gain * np.vstack([
+        base_x + fault_x + hf,
+        base_y + fault_y + 0.5 * hf,
+        base_z + fault_z,
+    ])
+
+    gyro = np.vstack([2.0 * np.sin(w), 4.0 * np.sin(2 * w), 1.5 * np.cos(w)])
+    if condition == \"Desalinhamento\":
+        gyro[1] += sev * 8.0 * np.sin(2 * w)
+    if condition == \"Folga mecanica\":
+        gyro[0] += sev * 5.0 * np.sin(3 * w)
+        gyro[1] += sev * 4.0 * np.sin(4 * w)
+    if condition == \"Falha em rolamento\":
+        gyro[0] += sev * 2.0 * np.sin(6 * w)
+        gyro[1] += sev * 2.0 * np.sin(8 * w)
+
+    earth = np.array([22.0, 5.0, 36.0]).reshape(3, 1)
+    motor = np.vstack([2.0 * np.sin(w), 1.5 * np.cos(w), 3.0 * np.sin(w)])
+    mains = 1.2 * np.sin(2 * np.pi * 60.0 * t)
+    mag = earth + motor + np.vstack([mains, mains, mains])
+    if condition in (\"Desalinhamento\", \"Falha em rolamento\"):
+        mag[2] += sev * 2.0 * np.sin(2 * w)
+
+    return acc, gyro, mag
+
+
+def select_channel(name, data):
+    if name == \"Acelerometro X\":
+        return data[\"acc\"][0], \"g\"
+    if name == \"Acelerometro Y\":
+        return data[\"acc\"][1], \"g\"
+    if name == \"Acelerometro Z\":
+        return data[\"acc\"][2], \"g\"
+    if name == \"Resultante Acelerometro\":
+        r = np.sqrt(np.sum(data[\"acc\"] ** 2, axis=0))
+        return r - np.mean(r), \"g\"
+    if name == \"Giroscopio X\":
+        return data[\"gyro\"][0], \"graus/s\"
+    if name == \"Giroscopio Y\":
+        return data[\"gyro\"][1], \"graus/s\"
+    if name == \"Giroscopio Z\":
+        return data[\"gyro\"][2], \"graus/s\"
+    if name == \"Resultante Giroscopio\":
+        r = np.sqrt(np.sum(data[\"gyro\"] ** 2, axis=0))
+        return r - np.mean(r), \"graus/s\"
+    if name == \"Magnetometro X\":
+        return data[\"mag\"][0], \"uT\"
+    if name == \"Magnetometro Y\":
+        return data[\"mag\"][1], \"uT\"
+    if name == \"Magnetometro Z\":
+        return data[\"mag\"][2], \"uT\"
+    if name == \"Resultante Magnetometro\":
+        r = np.sqrt(np.sum(data[\"mag\"] ** 2, axis=0))
+        return r - np.mean(r), \"uT\"
+    return data[\"acc\"][0], \"g\"
+
+
+st.title(\"DSP MPU-9250 com cadeia realista de aquisicao\")
+st.caption(
+    \"Modelo: maquina fisica, sensor MEMS 9 eixos, DLPF, anti-aliasing, jitter, perda de amostras, ADC, filtros digitais e analise espectral.\"
+)
+
+st.sidebar.title(\"Bancada realista\")
+mode = st.sidebar.radio(\"Fonte de dados\", [\"Simulacao realista\", \"CSV real\"], index=0)
+
+preset_name = st.sidebar.selectbox(\"Preset de sensor\", list(SENSOR_PRESETS.keys()))
+preset = SENSOR_PRESETS[preset_name]
+
+st.sidebar.header(\"1. Maquina\")
+condition = st.sidebar.selectbox(
+    \"Condicao mecanica\",
+    [\"Maquina saudavel\", \"Desbalanceamento\", \"Desalinhamento\", \"Folga mecanica\", \"Falha em rolamento\"],
+)
+rpm = st.sidebar.slider(\"Rotacao do motor RPM\", 600, 3600, 1800, step=60)
+f_rot = rpm / 60.0
+vibration_gain = st.sidebar.slider(\"Amplitude global da vibracao\", 0.1, 5.0, 1.0, step=0.1)
+fault_severity = st.sidebar.slider(\"Severidade da falha\", 0.0, 3.0, 1.0, step=0.1)
+hf_interference_g = st.sidebar.slider(\"Interferencia acima de Nyquist (g)\", 0.0, 1.0, 0.10, step=0.01)
+
+st.sidebar.header(\"2. Aquisicao\")
+fs = st.sidebar.slider(\"Taxa de saida Fs (Hz)\", 100, 10000, 1000, step=100)
+duration = st.sidebar.slider(\"Tempo de aquisicao (s)\", 0.2, 10.0, 2.0, step=0.1)
+bits_adc = st.sidebar.selectbox(
+    \"Bits do registrador/ADC\",
+    [8, 10, 12, 14, 16, 20, 24],
+    index=[8, 10, 12, 14, 16, 20, 24].index(preset[\"bits\"]),
+)
+enob_bits = st.sidebar.slider(\"ENOB efetivo\", 8.0, float(bits_adc), min(float(bits_adc), 14.5), 0.5)
+oversampling = st.sidebar.selectbox(\"Oversampling analogico simulado\", [5, 10, 20, 40], index=2)
+jitter_us = st.sidebar.slider(\"Jitter de amostragem (us RMS)\", 0.0, 100.0, 2.0, step=0.5)
+dropout_pct = st.sidebar.slider(\"Perda de amostras (%)\", 0.0, 5.0, 0.0, step=0.1)
+seed = st.sidebar.number_input(\"Seed\", 0, 99999, 42, step=1)
+rng = np.random.default_rng(int(seed))
+
+st.sidebar.header(\"3. Faixas do sensor\")
+acc_fs = st.sidebar.selectbox(
+    \"Acelerometro full-scale\",
+    preset[\"acc_ranges\"],
+    index=preset[\"acc_ranges\"].index(preset[\"acc_default\"]),
+    format_func=lambda v: f\"+/- {v} g\",
+)
+gyro_fs = st.sidebar.selectbox(
+    \"Giroscopio full-scale\",
+    preset[\"gyro_ranges\"],
+    index=preset[\"gyro_ranges\"].index(preset[\"gyro_default\"]),
+    format_func=lambda v: f\"+/- {v} graus/s\",
+)
+mag_fs = float(preset[\"mag_range\"])
+st.sidebar.caption(f\"Magnetometro considerado em +/- {mag_fs:.0f} uT.\")
+
+st.sidebar.header(\"4. Erros reais\")
+bias_gain = st.sidebar.slider(\"Intensidade de bias/drift\", 0.0, 3.0, 1.0, step=0.1)
+scale_pct = st.sidebar.slider(\"Erro de escala (%)\", 0.0, 5.0, preset[\"scale_tol_pct\"], step=0.1)
+cross_axis_pct = st.sidebar.slider(\"Acoplamento entre eixos (%)\", 0.0, 5.0, preset[\"cross_axis_pct\"], step=0.1)
+temp_c = st.sidebar.slider(\"Temperatura (C)\", 0.0, 80.0, 30.0, step=1.0)
+
+st.sidebar.header(\"5. Gravidade e orientacao\")
+include_gravity = st.sidebar.checkbox(\"Incluir gravidade no acelerometro\", value=True)
+roll = st.sidebar.slider(\"Roll do sensor (graus)\", -90.0, 90.0, 0.0, 1.0)
+pitch = st.sidebar.slider(\"Pitch do sensor (graus)\", -90.0, 90.0, 0.0, 1.0)
+yaw = st.sidebar.slider(\"Yaw do sensor (graus)\", -90.0, 90.0, 0.0, 1.0)
+
+st.sidebar.header(\"6. DLPF e anti-aliasing\")
+dlpf_acc = st.sidebar.selectbox(\"DLPF acelerometro (Hz)\", preset[\"acc_dlpf\"], index=min(4, len(preset[\"acc_dlpf\"]) - 1))
+dlpf_gyro = st.sidebar.selectbox(\"DLPF giroscopio (Hz)\", preset[\"gyro_dlpf\"], index=min(4, len(preset[\"gyro_dlpf\"]) - 1))
+dlpf_mag = st.sidebar.selectbox(\"Filtro magnetometro (Hz)\", preset[\"mag_dlpf\"], index=min(3, len(preset[\"mag_dlpf\"]) - 1))
+aa_enabled = st.sidebar.checkbox(\"Aplicar anti-aliasing antes do ADC\", value=True)
+aa_cutoff = st.sidebar.slider(
+    \"Corte anti-aliasing (Hz)\",
+    5.0,
+    float(max(10, fs / 2 - 1)),
+    min(float(max(10, fs / 2 - 1)), fs * 0.45),
+    5.0,
+)
+aa_order = st.sidebar.slider(\"Ordem anti-aliasing\", 1, 8, 4)
+aa_family = st.sidebar.selectbox(\"Familia anti-aliasing\", [\"Butterworth\", \"Bessel\"])
+
+st.sidebar.header(\"7. FFT\")
+detrend_mode = st.sidebar.selectbox(\"Detrending\", [\"Nenhum\", \"Constante\", \"Linear\"], index=1)
+window_name = st.sidebar.selectbox(\"Janela\", [\"hann\", \"hamming\", \"flattop\", \"boxcar\", \"blackman\"], index=0)
+zero_padding = st.sidebar.selectbox(\"Zero-padding\", [1, 2, 4, 8], index=2)
+
+st.sidebar.header(\"8. Canal de analise\")
+channel_name = st.sidebar.selectbox(
+    \"Canal para DSP\",
+    [
+        \"Acelerometro X\",
+        \"Acelerometro Y\",
+        \"Acelerometro Z\",
+        \"Resultante Acelerometro\",
+        \"Giroscopio X\",
+        \"Giroscopio Y\",
+        \"Giroscopio Z\",
+        \"Resultante Giroscopio\",
+        \"Magnetometro X\",
+        \"Magnetometro Y\",
+        \"Magnetometro Z\",
+        \"Resultante Magnetometro\",
+    ],
+    index=3,
+)
+
+st.sidebar.header(\"9. Filtros digitais pos-ADC\")
+digital_enabled = st.sidebar.checkbox(\"Ativar cadeia digital\", value=True)
+num_filters = st.sidebar.slider(\"Quantidade de filtros\", 1, 4, 1)
+nyquist = fs / 2.0
+fc_max = max(2.0, nyquist - 1.0)
+filter_configs = []
+if digital_enabled:
+    for i in range(num_filters):
+        with st.sidebar.expander(f\"Filtro {i + 1}\", expanded=(i == 0)):
+            tipo = st.selectbox(
+                \"Tipo\",
+                [\"Nenhum\", \"Passa-baixas\", \"Passa-altas\", \"Passa-faixa\", \"Rejeita-faixa\", \"Notch\"],
+                key=f\"tipo_{i}\",
+            )
+            if tipo != \"Nenhum\":
+                familia = (
+                    \"Notch IIR\"
+                    if tipo == \"Notch\"
+                    else st.selectbox(
+                        \"Familia\",
+                        [\"Butterworth\", \"Chebyshev I\", \"Chebyshev II\", \"Eliptico\", \"Bessel\"],
+                        key=f\"fam_{i}\",
+                    )
+                )
+                ordem = 2 if tipo == \"Notch\" else st.slider(\"Ordem\", 1, 10, 4, key=f\"ordem_{i}\")
+                fc1 = st.slider(\"Fc1 (Hz)\", 1.0, fc_max, min(max(4 * f_rot, 120.0), fc_max), step=1.0, key=f\"fc1_{i}\")
+                fc2 = (
+                    st.slider(\"Fc2 (Hz)\", 1.0, fc_max, min(max(8 * f_rot, 300.0), fc_max), step=1.0, key=f\"fc2_{i}\")
+                    if tipo in (\"Passa-faixa\", \"Rejeita-faixa\")
+                    else fc1
+                )
+                q_notch = st.slider(\"Fator Q\", 1, 100, 30, key=f\"q_{i}\") if tipo == \"Notch\" else 30
+                filter_configs.append(
+                    {\"tipo\": tipo, \"familia\": familia, \"ordem\": ordem, \"fc1\": fc1, \"fc2\": fc2, \"q_notch\": q_notch}
+                )
+
+
+uploaded = st.sidebar.file_uploader(\"CSV com tempo, ax, ay, az, gx, gy, gz, mx, my, mz\", type=[\"csv\"]) if mode == \"CSV real\" else None
+
+if mode == \"CSV real\" and uploaded is not None:
+    df_csv = pd.read_csv(uploaded)
+    cols = {c.lower().strip(): c for c in df_csv.columns}
+    time_col = cols.get(\"tempo\") or cols.get(\"time\") or cols.get(\"t\")
+    if time_col is not None:
+        t_adc = pd.to_numeric(df_csv[time_col], errors=\"coerce\").to_numpy(float)
+        t_adc = t_adc - t_adc[0]
+        if len(t_adc) > 2:
+            fs = float(1.0 / np.median(np.diff(t_adc)))
+            nyquist = fs / 2.0
+    else:
+        t_adc = np.arange(len(df_csv)) / fs
+
+    def csv_col(name):
+        col = cols.get(name)
+        return pd.to_numeric(df_csv[col], errors=\"coerce\").fillna(0).to_numpy(float) if col else np.zeros(len(df_csv))
+
+    data = {
+        \"acc\": np.vstack([csv_col(\"ax\"), csv_col(\"ay\"), csv_col(\"az\")]),
+        \"gyro\": np.vstack([csv_col(\"gx\"), csv_col(\"gy\"), csv_col(\"gz\")]),
+        \"mag\": np.vstack([csv_col(\"mx\"), csv_col(\"my\"), csv_col(\"mz\")]),
+    }
+    lsb_acc = lsb_gyro = lsb_mag = np.nan
+    sat_acc = sat_gyro = sat_mag = 0.0
+    t_real = t_adc
+else:
+    fs_high = fs * oversampling
+    n_high = max(64, int(duration * fs_high))
+    t_high = np.arange(n_high) / fs_high
+    acc, gyro, mag = generate_physical_signals(t_high, fs_high, condition, f_rot, vibration_gain, fault_severity, hf_interference_g)
+
+    if include_gravity:
+        acc = acc.copy()
+        acc[2] += 1.0
+
+    rot = rotation_matrix(roll, pitch, yaw)
+    acc = rot @ acc
+    gyro = rot @ gyro
+    mag = rot @ mag
+
+    soft_iron = np.array([[1.08, 0.03, 0.00], [0.02, 0.94, 0.01], [0.00, 0.02, 1.05]])
+    mag = soft_iron @ mag
+
+    temp_delta = temp_c - 25.0
+    acc_bias = np.array([preset[\"acc_bias_xy\"], -0.7 * preset[\"acc_bias_xy\"], preset[\"acc_bias_z\"]]) * bias_gain
+    acc_bias += np.array([0.0005, -0.0003, 0.0002]) * temp_delta
+    gyro_bias = np.array([preset[\"gyro_bias\"], -0.6 * preset[\"gyro_bias\"], 0.4 * preset[\"gyro_bias\"]]) * bias_gain
+    gyro_bias += np.array([0.02, -0.015, 0.01]) * temp_delta
+    mag_bias = np.array([preset[\"mag_bias\"], -0.8 * preset[\"mag_bias\"], 0.5 * preset[\"mag_bias\"]]) * bias_gain
+    mag_bias += np.array([0.03, -0.02, 0.01]) * temp_delta
+
+    acc = apply_sensor_errors(acc, rng, acc_bias, scale_pct, cross_axis_pct, preset[\"acc_noise_density\"], min(dlpf_acc, fs / 2), preset[\"nonlinearity_pct\"])
+    gyro = apply_sensor_errors(gyro, rng, gyro_bias, scale_pct, cross_axis_pct, preset[\"gyro_noise_density\"], min(dlpf_gyro, fs / 2), preset[\"nonlinearity_pct\"])
+    mag = apply_sensor_errors(mag, rng, mag_bias, scale_pct, cross_axis_pct, preset[\"mag_noise_density\"], min(dlpf_mag, fs / 2), preset[\"nonlinearity_pct\"])
+
+    for axis in range(3):
+        acc[axis] = lowpass(acc[axis], fs_high, dlpf_acc, ordem=2)
+        gyro[axis] = lowpass(gyro[axis], fs_high, dlpf_gyro, ordem=2)
+        mag[axis] = lowpass(mag[axis], fs_high, dlpf_mag, ordem=2)
+
+    if aa_enabled:
+        for axis in range(3):
+            acc[axis] = lowpass(acc[axis], fs_high, aa_cutoff, ordem=aa_order, familia=aa_family)
+            gyro[axis] = lowpass(gyro[axis], fs_high, aa_cutoff, ordem=aa_order, familia=aa_family)
+            mag[axis] = lowpass(mag[axis], fs_high, aa_cutoff, ordem=aa_order, familia=aa_family)
+
+    signals_high = [acc[0], acc[1], acc[2], gyro[0], gyro[1], gyro[2], mag[0], mag[1], mag[2]]
+    t_adc, t_real, sampled = resample_with_jitter(t_high, signals_high, fs, jitter_us, dropout_pct, rng)
+
+    acc_x, _, lsb_acc, sat_ax = signed_adc(sampled[0], bits_adc, acc_fs, enob_bits, rng)
+    acc_y, _, _, sat_ay = signed_adc(sampled[1], bits_adc, acc_fs, enob_bits, rng)
+    acc_z, _, _, sat_az = signed_adc(sampled[2], bits_adc, acc_fs, enob_bits, rng)
+    gyro_x, _, lsb_gyro, sat_gx = signed_adc(sampled[3], bits_adc, gyro_fs, enob_bits, rng)
+    gyro_y, _, _, sat_gy = signed_adc(sampled[4], bits_adc, gyro_fs, enob_bits, rng)
+    gyro_z, _, _, sat_gz = signed_adc(sampled[5], bits_adc, gyro_fs, enob_bits, rng)
+    mag_x, _, lsb_mag, sat_mx = signed_adc(sampled[6], bits_adc, mag_fs, enob_bits, rng)
+    mag_y, _, _, sat_my = signed_adc(sampled[7], bits_adc, mag_fs, enob_bits, rng)
+    mag_z, _, _, sat_mz = signed_adc(sampled[8], bits_adc, mag_fs, enob_bits, rng)
+
+    data = {
+        \"acc\": np.vstack([acc_x, acc_y, acc_z]),
+        \"gyro\": np.vstack([gyro_x, gyro_y, gyro_z]),
+        \"mag\": np.vstack([mag_x, mag_y, mag_z]),
+    }
+    sat_acc = max(sat_ax, sat_ay, sat_az)
+    sat_gyro = max(sat_gx, sat_gy, sat_gz)
+    sat_mag = max(sat_mx, sat_my, sat_mz)
+
+
+base_signal, unit = select_channel(channel_name, data)
+processed_signal = base_signal.copy()
+track = [{\"etapa\": \"Saida digital/ADC\", \"sinal\": processed_signal.copy()}]
+if digital_enabled and filter_configs:
+    for idx, filter_config in enumerate(filter_configs):
+        processed_signal = apply_filter(
+            processed_signal,
+            fs,
+            filter_config[\"tipo\"],
+            filter_config[\"familia\"],
+            filter_config[\"ordem\"],
+            filter_config[\"fc1\"],
+            filter_config[\"fc2\"],
+            filter_config[\"q_notch\"],
+        )
+        track.append({\"etapa\": f\"Filtro {idx + 1}: {filter_config['tipo']}\", \"sinal\": processed_signal.copy()})
+
+xf, yf, delta_f = prepare_fft(processed_signal, fs, window_name, zero_padding, detrend_mode)
+harm_df, mags, harmonic_index, thd = harmonic_analysis(xf, yf, f_rot, fs)
+rms, peak, crest, kurt_value, asym = metrics(processed_signal)
+auto_fault, severity, diagnosis_reason = automatic_diagnosis(mags, harmonic_index, thd, kurt_value, crest, channel_name)
+num_samples = len(t_adc)
+
+
+col1, col2, col3, col4, col5, col6 = st.columns(6)
+col1.metric(\"1X\", f\"{f_rot:.2f} Hz\")
+col2.metric(\"Fs\", f\"{fs:.1f} Hz\")
+col3.metric(\"Nyquist\", f\"{nyquist:.1f} Hz\")
+col4.metric(\"N\", f\"{num_samples}\")
+col5.metric(\"Delta f\", f\"{delta_f:.4f} Hz\")
+col6.metric(\"Severidade\", f\"{severity}%\")
+
+if 5 * f_rot >= nyquist:
+    st.warning(\"A 5a harmonica esta fora ou proxima do limite de Nyquist. Aumente Fs para analisar ate 5X com seguranca.\")
+elif 3 * f_rot >= nyquist:
+    st.warning(\"Harmonicas acima de 3X podem sofrer aliasing.\")
+else:
+    st.success(\"Amostragem adequada para as principais harmonicas do diagnostico.\")
+
+if not aa_enabled and mode != \"CSV real\" and hf_interference_g > 0:
+    st.warning(\"Anti-aliasing desligado com interferencia acima de Nyquist: espere aliases falsos na banda util.\")
+if max(sat_acc, sat_gyro, sat_mag) > 0:
+    st.error(f\"Saturacao detectada: acc={sat_acc:.2f}%, gyro={sat_gyro:.2f}%, mag={sat_mag:.2f}%.\")
+
+m1, m2, m3, m4, m5 = st.columns(5)
+m1.metric(\"RMS\", f\"{rms:.5f} {unit}\")
+m2.metric(\"Pico\", f\"{peak:.5f} {unit}\")
+m3.metric(\"Fator de crista\", f\"{crest:.2f}\")
+m4.metric(\"Curtose\", f\"{kurt_value:.2f}\")
+m5.metric(\"THD harmonico\", f\"{thd:.2f}\")
+
+
+tabs = st.tabs([\"Tempo\", \"FFT e diagnostico\", \"STFT\", \"Envelope\", \"Cadeia de aquisicao\", \"Sensores separados\", \"Bode\"])
+
+with tabs[0]:
+    fig = go.Figure()
+    colors = [\"#64748b\", \"#3b82f6\", \"#a855f7\", \"#ef4444\", \"#4ade80\"]
+    for idx, step in enumerate(track):
+        fig.add_trace(
+            go.Scatter(
+                x=t_adc,
+                y=step[\"sinal\"],
+                mode=\"lines\",
+                name=step[\"etapa\"],
+                line=dict(width=2 if idx == len(track) - 1 else 1, color=colors[idx % len(colors)]),
+                opacity=1 if idx == len(track) - 1 else 0.45,
+            )
+        )
+    fig.update_layout(
+        title=f\"Dominio do tempo - {channel_name}\",
+        template=\"plotly_dark\",
+        height=500,
+        xaxis_title=\"Tempo (s)\",
+        yaxis_title=f\"Amplitude ({unit})\",
+        hovermode=\"x unified\",
+        margin=dict(l=20, r=20, t=60, b=40),
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+with tabs[1]:
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=xf, y=yf, mode=\"lines\", fill=\"tozeroy\", name=\"FFT\", line=dict(width=2, color=\"#4ade80\")))
+    for n in range(1, 6):
+        fh = n * f_rot
+        if fh < nyquist:
+            fig.add_vline(x=fh, line_dash=\"dash\", line_color=\"rgba(255,255,255,0.45)\", annotation_text=f\"{n}X\")
+    fig.update_layout(
+        title=f\"FFT - {channel_name}\",
+        template=\"plotly_dark\",
+        height=500,
+        xaxis_title=\"Frequencia (Hz)\",
+        yaxis_title=f\"Magnitude ({unit})\",
+        margin=dict(l=20, r=20, t=60, b=40),
+    )
+    fig.update_xaxes(range=[0, min(nyquist, max(12 * f_rot, 150))])
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader(\"Tabela harmonica\")
+    st.dataframe(harm_df, use_container_width=True, hide_index=True)
+    d1, d2 = st.columns([1, 2])
+    d1.metric(\"Falha provavel\", auto_fault)
+    d1.metric(\"Severidade estimada\", f\"{severity}%\")
+    d2.info(diagnosis_reason)
+
+    e1 = band_energy(xf, yf, 0, 1.5 * f_rot)
+    e2 = band_energy(xf, yf, 1.5 * f_rot, 5.5 * f_rot)
+    e3 = band_energy(xf, yf, 5.5 * f_rot, nyquist)
+    total = e1 + e2 + e3 + EPS
+    st.subheader(\"Energia por banda\")
+    st.dataframe(
+        pd.DataFrame(
+            {
+                \"Banda\": [\"Baixa ate 1,5X\", \"Harmonica 1,5X a 5,5X\", \"Alta frequencia\"],
+                \"Energia relativa (%)\": [round(100 * e1 / total, 2), round(100 * e2 / total, 2), round(100 * e3 / total, 2)],
+            }
+        ),
+        use_container_width=True,
+        hide_index=True,
+    )
+
+with tabs[2]:
+    if num_samples >= 32:
+        nperseg = min(256, max(32, num_samples // 4))
+        f_stft, t_stft, sxx = spectrogram(
+            processed_signal,
+            fs,
+            window=window_name.split(\" \")[0],
+            nperseg=nperseg,
+            noverlap=nperseg // 2,
+        )
+        fig = go.Figure(
+            data=go.Heatmap(
+                z=10 * np.log10(sxx + EPS),
+                x=t_stft,
+                y=f_stft,
+                colorscale=\"Viridis\",
+                colorbar=dict(title=\"dB\"),
+            )
+        )
+        fig.update_layout(
+            title=\"Espectrograma STFT\",
+            template=\"plotly_dark\",
+            height=520,
+            xaxis_title=\"Tempo (s)\",
+            yaxis_title=\"Frequencia (Hz)\",
+            margin=dict(l=20, r=20, t=60, b=40),
+        )
+        fig.update_yaxes(range=[0, min(nyquist, max(15 * f_rot, 300))])
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        st.warning(\"Amostras insuficientes para STFT.\")
+
+with tabs[3]:
+    st.subheader(\"Analise de envelope para impactos e rolamentos\")
+    x_env = processed_signal - np.mean(processed_signal)
+    try:
+        f_low = max(3 * f_rot, 5.0)
+        f_high = min(0.45 * fs, max(f_low + 10.0, 0.4 * fs))
+        if f_high > f_low and f_high < nyquist:
+            b, a = butter(4, [f_low / nyquist, f_high / nyquist], btype=\"bandpass\")
+            x_bp = filtfilt(b, a, x_env)
+        else:
+            x_bp = x_env
+        envelope = np.abs(hilbert(x_bp))
+        xf_env, yf_env, _ = prepare_fft(envelope, fs, window_name, zero_padding, \"Constante\")
+        fig = go.Figure()
+        fig.add_trace(
+            go.Scatter(
+                x=xf_env,
+                y=yf_env,
+                mode=\"lines\",
+                fill=\"tozeroy\",
+                line=dict(color=\"#eab308\", width=2),
+                name=\"FFT do envelope\",
+            )
+        )
+        for n in range(1, 6):
+            fh = n * f_rot
+            if fh < nyquist:
+                fig.add_vline(x=fh, line_dash=\"dash\", line_color=\"rgba(255,255,255,0.45)\", annotation_text=f\"{n}X\")
+        fig.update_layout(
+            title=\"Espectro do envelope\",
+            template=\"plotly_dark\",
+            height=500,
+            xaxis_title=\"Frequencia (Hz)\",
+            yaxis_title=\"Magnitude\",
+            margin=dict(l=20, r=20, t=60, b=40),
+        )
+        fig.update_xaxes(range=[0, min(nyquist, max(12 * f_rot, 150))])
+        st.plotly_chart(fig, use_container_width=True)
+        st.caption(\"O envelope evidencia modulacoes de impactos que podem aparecer em falhas de rolamento.\")
+    except Exception as exc:
+        st.warning(f\"Nao foi possivel calcular o envelope: {exc}\")
+
+with tabs[4]:
+    st.subheader(\"Resumo da cadeia de aquisicao\")
+    chain_df = pd.DataFrame(
+        {
+            \"Etapa\": [\"Fenomeno fisico\", \"Sensor MEMS\", \"DLPF interno\", \"Anti-aliasing\", \"Amostragem\", \"ADC\", \"DSP\"],
+            \"Implementacao\": [
+                \"Vibracao, rotacao e campo magnetico simulados pela condicao da maquina\",
+                \"Bias, escala, cross-axis, ruido, nao linearidade, hard/soft iron e temperatura\",
+                f\"acc={dlpf_acc} Hz, gyro={dlpf_gyro} Hz, mag={dlpf_mag} Hz\",
+                f\"{aa_family}, ordem {aa_order}, fc={aa_cutoff:.1f} Hz\" if aa_enabled else \"Desativado\",
+                f\"Fs={fs:.1f} Hz, jitter={jitter_us:.1f} us, perda={dropout_pct:.1f}%\",
+                f\"{bits_adc} bits, ENOB={enob_bits:.1f}, LSB acc={lsb_acc:.6g} g, gyro={lsb_gyro:.6g} graus/s, mag={lsb_mag:.6g} uT\",
+                \"Filtros digitais, FFT, STFT, envelope, harmonicas, energia por banda e diagnostico\",
+            ],
+        }
+    )
+    st.dataframe(chain_df, use_container_width=True, hide_index=True)
+    s1, s2, s3 = st.columns(3)
+    s1.metric(\"Saturacao acc\", f\"{sat_acc:.2f}%\")
+    s2.metric(\"Saturacao gyro\", f\"{sat_gyro:.2f}%\")
+    s3.metric(\"Saturacao mag\", f\"{sat_mag:.2f}%\")
+
+with tabs[5]:
+    fig = sp.make_subplots(
+        rows=3,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.08,
+        subplot_titles=(\"Acelerometro (g)\", \"Giroscopio (graus/s)\", \"Magnetometro (uT)\"),
+    )
+    for axis, name in enumerate([\"Ax\", \"Ay\", \"Az\"]):
+        fig.add_trace(go.Scatter(x=t_adc, y=data[\"acc\"][axis], name=name, mode=\"lines\"), row=1, col=1)
+    for axis, name in enumerate([\"Gx\", \"Gy\", \"Gz\"]):
+        fig.add_trace(go.Scatter(x=t_adc, y=data[\"gyro\"][axis], name=name, mode=\"lines\"), row=2, col=1)
+    for axis, name in enumerate([\"Mx\", \"My\", \"Mz\"]):
+        fig.add_trace(go.Scatter(x=t_adc, y=data[\"mag\"][axis], name=name, mode=\"lines\"), row=3, col=1)
+    fig.update_layout(template=\"plotly_dark\", height=780, hovermode=\"x unified\", margin=dict(l=20, r=20, t=70, b=40))
+    fig.update_xaxes(title_text=\"Tempo (s)\", row=3, col=1)
+    st.plotly_chart(fig, use_container_width=True)
+
+with tabs[6]:
+    if digital_enabled and filter_configs:
+        points = 2048
+        w_total = np.linspace(0, fs / 2.0, points)
+        h_total = np.ones(points, dtype=complex)
+        valid = 0
+        for filter_config in filter_configs:
+            if filter_config[\"tipo\"] != \"Nenhum\":
+                b, a = design_filter(
+                    fs,
+                    filter_config[\"tipo\"],
+                    filter_config[\"familia\"],
+                    filter_config[\"ordem\"],
+                    filter_config[\"fc1\"],
+                    filter_config[\"fc2\"],
+                    filter_config[\"q_notch\"],
+                )
+                try:
+                    _, h = freqz(b, a, worN=w_total, fs=fs)
+                    h_total *= h
+                    valid += 1
+                except Exception:
+                    pass
+        if valid:
+            fig = sp.make_subplots(
+                rows=2,
+                cols=1,
+                shared_xaxes=True,
+                vertical_spacing=0.08,
+                subplot_titles=(\"Magnitude |H(f)|\", \"Fase H(f)\"),
+            )
+            fig.add_trace(
+                go.Scatter(x=w_total, y=20 * np.log10(np.abs(h_total) + EPS), mode=\"lines\", line=dict(color=\"#3b82f6\", width=2)),
+                row=1,
+                col=1,
+            )
+            fig.add_hline(y=-3, line_dash=\"dash\", line_color=\"red\", annotation_text=\"-3 dB\", row=1, col=1)
+            fig.add_trace(
+                go.Scatter(x=w_total, y=np.unwrap(np.angle(h_total)) * 180 / np.pi, mode=\"lines\", line=dict(color=\"#a855f7\", width=2)),
+                row=2,
+                col=1,
+            )
+            fig.update_layout(template=\"plotly_dark\", height=620, showlegend=False, hovermode=\"x unified\")
+            fig.update_xaxes(title_text=\"Frequencia (Hz)\", row=2, col=1)
+            st.plotly_chart(fig, use_container_width=True)
+            st.caption(\"O Bode representa o filtro causal projetado. Quando filtfilt e usado, a fase efetiva tende a zero.\")
+        else:
+            st.info(\"Nenhum filtro valido.\")
+    else:
+        st.info(\"Ative a cadeia digital para visualizar o Bode.\")
+";
+      try {
+        stlite.mount(
+          {
+            requirements: ["numpy", "scipy", "plotly", "pandas"],
+            entrypoint: "app.py",
+            files: { "app.py": appSource },
+          },
+          document.getElementById("root")
+        );
+      } catch (error) {
+        document.getElementById("root").innerHTML = `
+          <div class="error">
+            <strong>Falha ao iniciar a bancada DSP.</strong>
+            <span>Confira se ha internet para baixar stlite e os pacotes Python na primeira execucao.</span>
+            <span>${error.message}</span>
+          </div>
+        `;
+      }
+    </script>
+  </body>
+</html>
