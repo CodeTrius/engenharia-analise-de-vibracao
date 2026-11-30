@@ -1,4 +1,4 @@
-# Analise-de-vibracao
+# engenharia-analise-de-vibracao
 
 Análise de vibração industrial no navegador, com aquisição serial de dados de sensores.
 
