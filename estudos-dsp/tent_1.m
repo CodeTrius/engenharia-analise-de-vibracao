@@ -3,7 +3,10 @@ clear all;
 close all;
 %-------------------------------------------------------------------------------------------
 % 1. Carrega o arquivo (ele vai jogar as variáveis direto pro seu Workspace)
-load('C:\Users\Kirlian\Downloads\POS_trab\Motor_Saudavel\97.mat')
+% Configure os caminhos dos arquivos .mat da base CWRU antes de executar
+arquivo_saudavel = fullfile('dados', 'Motor_Saudavel', '97.mat');
+arquivo_defeituoso = fullfile('dados', 'Motor_defeituoso', '105.mat');
+load(arquivo_saudavel)
 
 % 2. O MATLAB vai criar uma variável com o nome do sinal, geralmente algo como X097_DE_time
 sinal = X097_DE_time;
@@ -45,7 +48,7 @@ grid on
 % --- FASE 3: A ASSINATURA DO DEFEITO ---
 
 % 1. Carrega o arquivo do motor quebrado (Ajuste para o nome do arquivo que você tem!)
-load('C:\Users\Kirlian\Downloads\POS_trab\Motor_defeituoso\105.mat') 
+load(arquivo_defeituoso) 
 
 % 2. O MATLAB vai criar uma nova variável no Workspace (ex: X105_DE_time). 
 sinal_defeituoso = X105_DE_time; 
