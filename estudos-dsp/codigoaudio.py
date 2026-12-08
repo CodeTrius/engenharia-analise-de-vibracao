@@ -1,6 +1,12 @@
 import numpy as np
 import soundfile as sf
 import matplotlib.pyplot as plt
+def normalizar(sinal):
+    if sinal.size == 0 or not np.isfinite(sinal).all():
+        raise ValueError('O sinal deve conter amostras finitas.')
+    maximo = np.max(np.abs(sinal))
+    return sinal / maximo if maximo > 0 else sinal.copy()
+
 # Carregar o arquivo de áudio
 audio, fs = sf.read("853369__mcmontajes__042526_203927_trlr.wav")
 # Exibir informações do áudio
@@ -14,7 +20,7 @@ else:
     audio_mono = audio
 
 # Normalizar
-audio_mono = audio_mono / np.max(np.abs(audio_mono))
+audio_mono = normalizar(audio_mono)
 # Salvar o áudio mono normalizado
 sf.write("audio_mono.wav", audio_mono, fs)
 # Vetor de tempo
@@ -33,7 +39,7 @@ N = len(audio_mono)
 freq = np.fft.rfftfreq(N, d=1/fs)
 fft_mag = np.abs(np.fft.rfft(audio_mono))
 # Normalizar a magnitude da FFT
-fft_mag = fft_mag / np.max(fft_mag)
+fft_mag = normalizar(fft_mag)
 
 plt.figure(figsize=(10, 4))
 plt.plot(freq, fft_mag)
@@ -49,7 +55,7 @@ cutoff_freq = 5000  # Frequência de corte em Hz
 # Adicionar ruído branco
 ruido = 0.05 * np.random.randn(len(audio_mono))
 audio_ruidoso = audio_mono + ruido
-audio_ruidoso = audio_ruidoso / np.max(np.abs(audio_ruidoso))
+audio_ruidoso = normalizar(audio_ruidoso)
 
 sf.write("audio_ruidoso.wav", audio_ruidoso, fs)
 
@@ -67,7 +73,7 @@ def filtro_passa_baixa(sinal, fs, cutoff, ordem=4):
 audio_filtrado = filtro_passa_baixa(audio_ruidoso, fs, cutoff_freq)
 
 # Normalizar áudio filtrado
-audio_filtrado = audio_filtrado / np.max(np.abs(audio_filtrado))
+audio_filtrado = normalizar(audio_filtrado)
 
 # Salvar áudio filtrado
 sf.write("audio_filtrado.wav", audio_filtrado, fs)
@@ -85,11 +91,11 @@ plt.show()
 
 # FFT do áudio ruidoso
 fft_ruidoso = np.abs(np.fft.rfft(audio_ruidoso))
-fft_ruidoso = fft_ruidoso / np.max(fft_ruidoso)
+fft_ruidoso = normalizar(fft_ruidoso)
 
 # FFT do áudio filtrado
 fft_filtrado = np.abs(np.fft.rfft(audio_filtrado))
-fft_filtrado = fft_filtrado / np.max(fft_filtrado)
+fft_filtrado = normalizar(fft_filtrado)
 
 plt.figure(figsize=(10, 4))
 plt.plot(freq, fft_ruidoso, label="Com ruído", alpha=0.7)
@@ -113,12 +119,6 @@ print("RMS com ruído:", rms_ruidoso)
 print("RMS filtrado:", rms_filtrado)
 
 from scipy.signal import butter, sosfiltfilt
-
-def normalizar(sinal):
-    maximo = np.max(np.abs(sinal))
-    if maximo == 0:
-        return sinal
-    return sinal / maximo
 
 def filtro_passa_faixa(sinal, fs, f_low, f_high, ordem=4):
     nyquist = fs / 2
@@ -205,7 +205,7 @@ def calcular_fft(sinal, fs):
     N = len(sinal)
     freq = np.fft.rfftfreq(N, d=1/fs)
     mag = np.abs(np.fft.rfft(sinal))
-    mag = mag / np.max(mag)
+    mag = normalizar(mag)
     return freq, mag
 
 freq_original, fft_original = calcular_fft(audio_mono, fs)
